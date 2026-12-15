@@ -8,6 +8,7 @@ import {
   persistTaskPositions,
   subscribeToTasks,
   updateTask,
+  updateTaskAttachments,
   type Task,
   type TaskDraft,
   type TaskPosition,
@@ -209,17 +210,27 @@ export function useBoardState(boardId?: string, providedColumns?: BoardColumn[])
         throw new Error('Choose a board first.');
       }
 
-      const status = data.status?.trim() || defaultStatus;
-      const created = await createTask({
-        ...data,
+      const { files, ...taskData } = data;
+      const status = taskData.status?.trim() || defaultStatus;
+      let created = await createTask({
+        ...taskData,
         status,
         board: boardId,
         board_order: nextOrder(status),
       });
+
+      if (files && files.length > 0) {
+        try {
+          created = await updateTaskAttachments(created.id, { add: files });
+        } catch {
+          showToast('Task added, but its files could not be uploaded.', 'error');
+        }
+      }
+
       setTasks((current) => [...current, created]);
       return created;
     },
-    [boardId, defaultStatus, nextOrder]
+    [boardId, defaultStatus, nextOrder, showToast]
   );
 
   const addExistingTask = useCallback((task: Task) => {

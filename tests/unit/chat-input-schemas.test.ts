@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { listBoardsInputSchema, readBoardInputSchema } from "../../src/api/chat/tools/boards";
 import { queryString } from "../../src/api/chat/tools/http";
 import { listNotesInputSchema, readNoteInputSchema } from "../../src/api/chat/tools/notes";
+import { createTaskInputSchema, updateTaskInputSchema } from "../../src/api/chat/tools/writes";
 
 describe("listNotesInputSchema", () => {
     test("applies defaults", () => {
@@ -58,6 +59,34 @@ describe("board input schemas", () => {
         expect(readBoardInputSchema.safeParse({ boardId: "abc123", column: "in-review" }).success).toBe(true);
         expect(readBoardInputSchema.safeParse({ boardId: "abc123", column: "archived" }).success).toBe(true);
         expect(readBoardInputSchema.safeParse({ boardId: "abc123", column: "" }).success).toBe(false);
+    });
+});
+
+describe("task input schemas", () => {
+    test("accept optional attachment ids up to 20 on create and update", () => {
+        const ids = Array.from({ length: 20 }, (_, index) => `att${index + 1}`);
+        expect(createTaskInputSchema.safeParse({
+            boardId: "board123",
+            title: "Task",
+            attachmentIds: ids,
+        }).success).toBe(true);
+        expect(updateTaskInputSchema.safeParse({
+            taskId: "task123",
+            attachmentIds: ["att1", "att2"],
+        }).success).toBe(true);
+    });
+
+    test("reject more than 20 attachment ids", () => {
+        const ids = Array.from({ length: 21 }, (_, index) => `att${index + 1}`);
+        expect(createTaskInputSchema.safeParse({
+            boardId: "board123",
+            title: "Task",
+            attachmentIds: ids,
+        }).success).toBe(false);
+        expect(updateTaskInputSchema.safeParse({
+            taskId: "task123",
+            attachmentIds: ids,
+        }).success).toBe(false);
     });
 });
 

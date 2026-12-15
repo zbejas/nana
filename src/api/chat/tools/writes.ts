@@ -14,9 +14,14 @@ import {
     moveNote,
     type NoteSnapshot,
 } from "../../workspace/notes";
-import { createTask, getTask, moveTask, updateTask } from "../../workspace/tasks";
+import { addTaskAttachments, createTask, getTask, moveTask, updateTask } from "../../workspace/tasks";
 import type { FolderDto, TaskDto } from "../../workspace/types";
 import { failureFromError } from "./errors";
+import {
+    ChatAttachmentError,
+    loadConversationAttachmentsForCopy,
+    type ConversationAttachmentFile,
+} from "../attachments";
 import { recordChatEdit } from "../edits";
 import type { ChatRunRecorder } from "./recorder";
 import { createToolSignal, isValidRecordId, truncate } from "./text";
@@ -168,6 +173,12 @@ export const deleteBoardInputSchema = z.object({
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const assigneeSchema = z.string().max(64).optional().describe("A user id, `me`, or `none`.");
+const taskAttachmentIdsSchema = z.array(recordId)
+    .max(20)
+    .optional()
+    .describe(
+        "Optional chat attachment ids from the conversation's attachment manifest. Their files are copied onto the task.",
+    );
 
 export const createTaskInputSchema = z.object({
     boardId: recordId.describe("The board id from list_boards or read_board."),
@@ -177,6 +188,7 @@ export const createTaskInputSchema = z.object({
     priority: prioritySchema.optional(),
     dueDate: z.string().max(40).optional().describe("PocketBase date string or YYYY-MM-DD."),
     assignee: assigneeSchema,
+    attachmentIds: taskAttachmentIdsSchema,
 });
 
 export const updateTaskInputSchema = z.object({
@@ -187,6 +199,7 @@ export const updateTaskInputSchema = z.object({
     priority: prioritySchema.optional(),
     dueDate: z.string().max(40).optional(),
     assignee: assigneeSchema,
+    attachmentIds: taskAttachmentIdsSchema,
     summary: summarySchema.optional(),
 });
 
@@ -510,6 +523,61 @@ function invalidAssignee(): ToolFailure {
         code: "invalid_input",
         message: "Use a user id, `me`, or `none` for the assignee.",
     };
+}
+
+function attachmentFailureFromError(error: unknown): ToolFailure {
+    if (error instanceof ChatAttachmentError) {
+        if (error.status === 401) {
+            return { ok: false, code: "unauthorized", message: "Your session expired. Sign in again and retry." };
+        }
+        if (error.status === 403 || error.status === 404) {
+            return { ok: false, code: "not_found", message: "Attachment not found." };
+        }
+        if (error.status === 400 || error.status === 413 || error.status === 415) {
+            return { ok: false, code: "invalid_input", message: error.message };
+        }
+        return { ok: false, code: "unavailable", message: "The attachments could not be loaded." };
+    }
+    return failureFromError(error);
+}
+
+async function loadTaskAttachmentFiles(
+    write: WriteContext,
+    ids: readonly string[] | undefined,
+): Promise<ConversationAttachmentFile[] | ToolFailure> {
+    if (!ids || ids.length === 0) return [];
+    if (!write.conversationId) {
+        return {
+            ok: false,
+            code: "unavailable",
+            message: "Attachments can only be copied from an active conversation.",
+        };
+    }
+    try {
+        return await loadConversationAttachmentsForCopy(
+            write.context.authHeader,
+            write.context.userId,
+            write.conversationId,
+            ids,
+        );
+    } catch (error) {
+        return attachmentFailureFromError(error);
+    }
+}
+
+function toTaskAttachmentFiles(files: ConversationAttachmentFile[]) {
+    return files.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
+}
+
+function attachmentSummaryText(files: ReadonlyArray<{ name: string }>): string {
+    const count = files.length;
+    const noun = count === 1 ? "attachment" : "attachments";
+    const names = files
+        .map((file) => (file.name || "Attachment").trim() || "Attachment")
+        .join(", ");
+    return names
+        ? `${count} ${noun} (${truncate(names, 140)})`
+        : `${count} ${noun}`;
 }
 
 // ── Notes ────────────────────────────────────────────────────────────
@@ -1154,7 +1222,10 @@ export async function createTaskTool(
         if (board.archived) {
             return { ok: false, code: "conflict", message: "That board is in trash." };
         }
-        const task = await createTask(aiContext(write.context), "ai", {
+        const attachmentFiles = await loadTaskAttachmentFiles(write, parsed.data.attachmentIds);
+        if (!Array.isArray(attachmentFiles)) return attachmentFiles;
+
+        let task = await createTask(aiContext(write.context), "ai", {
             boardId: board.id,
             title: parsed.data.title,
             description: parsed.data.description,
@@ -1163,7 +1234,17 @@ export async function createTaskTool(
             dueDate: parsed.data.dueDate,
             assigneeId: assigneeId ?? null,
         });
-        const summary = `Created task “${truncate(task.title, 100)}” on “${truncate(board.name, 60)}”.`;
+        if (attachmentFiles.length > 0) {
+            task = await addTaskAttachments(
+                aiContext(write.context),
+                "ai",
+                task.id,
+                toTaskAttachmentFiles(attachmentFiles),
+            );
+        }
+        const summary = attachmentFiles.length > 0
+            ? `Created task “${truncate(task.title, 100)}” on “${truncate(board.name, 60)}” with ${attachmentSummaryText(attachmentFiles)}.`
+            : `Created task “${truncate(task.title, 100)}” on “${truncate(board.name, 60)}”.`;
         const fields = taskChangedFields({
             title: parsed.data.title,
             description: parsed.data.description,
@@ -1172,6 +1253,7 @@ export async function createTaskTool(
             dueDate: parsed.data.dueDate,
             assignee: parsed.data.assignee,
         });
+        if (attachmentFiles.length > 0) fields.push("attachments");
         const changed: ChatEditChanges = { fields };
         const editId = await persistEdit(write, {
             tool: "create_task",
@@ -1190,11 +1272,12 @@ export async function createTaskTool(
             summary,
             changed,
             undo: { kind: "none", available: false, editId },
+            ...(attachmentFiles.length > 0 ? { attachments: task.attachments } : {}),
             status: task.status,
             taskNumber: task.taskNumber,
         };
     } catch (error) {
-        return failureFromError(error);
+        return attachmentFailureFromError(error);
     }
 }
 
@@ -1211,22 +1294,51 @@ export async function updateTaskTool(
     if (parsed.data.assignee !== undefined && assigneeId === undefined) return invalidAssignee();
 
     const fields = taskChangedFields(parsed.data);
-    if (fields.length === 0) {
+    const hasAttachments = (parsed.data.attachmentIds?.length ?? 0) > 0;
+    if (fields.length === 0 && !hasAttachments) {
         return { ok: false, code: "invalid_input", message: "Provide at least one task field to update." };
     }
 
     try {
-        const task = await updateTask(aiContext(write.context), "ai", parsed.data.taskId, {
-            ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
-            ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
-            ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
-            ...(parsed.data.priority !== undefined ? { priority: parsed.data.priority } : {}),
-            ...(parsed.data.dueDate !== undefined ? { dueDate: parsed.data.dueDate } : {}),
-            ...(assigneeId !== undefined ? { assigneeId } : {}),
-        });
-        const summary = parsed.data.summary?.trim()
-            || `Updated ${fields.join(", ")} on “${truncate(task.title, 100)}”.`;
-        const changed: ChatEditChanges = { fields };
+        const attachmentFiles = await loadTaskAttachmentFiles(write, parsed.data.attachmentIds);
+        if (!Array.isArray(attachmentFiles)) return attachmentFiles;
+
+        let task: TaskDto | null = null;
+        if (fields.length > 0) {
+            task = await updateTask(aiContext(write.context), "ai", parsed.data.taskId, {
+                ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
+                ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
+                ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
+                ...(parsed.data.priority !== undefined ? { priority: parsed.data.priority } : {}),
+                ...(parsed.data.dueDate !== undefined ? { dueDate: parsed.data.dueDate } : {}),
+                ...(assigneeId !== undefined ? { assigneeId } : {}),
+            });
+        }
+        if (attachmentFiles.length > 0) {
+            task = await addTaskAttachments(
+                aiContext(write.context),
+                "ai",
+                parsed.data.taskId,
+                toTaskAttachmentFiles(attachmentFiles),
+            );
+        }
+        if (!task) {
+            return { ok: false, code: "unavailable", message: "The workspace is unavailable right now." };
+        }
+
+        const changedFields = [...fields];
+        if (attachmentFiles.length > 0) changedFields.push("attachments");
+        let summary = parsed.data.summary?.trim();
+        if (!summary) {
+            if (fields.length === 0) {
+                summary = `Added ${attachmentSummaryText(attachmentFiles)} to “${truncate(task.title, 100)}”.`;
+            } else if (attachmentFiles.length > 0) {
+                summary = `Updated ${fields.join(", ")} and added ${attachmentSummaryText(attachmentFiles)} to “${truncate(task.title, 100)}”.`;
+            } else {
+                summary = `Updated ${fields.join(", ")} on “${truncate(task.title, 100)}”.`;
+            }
+        }
+        const changed: ChatEditChanges = { fields: changedFields };
         const editId = await persistEdit(write, {
             tool: "update_task",
             targetType: "task",
@@ -1243,13 +1355,14 @@ export async function updateTaskTool(
             summary,
             changed,
             undo: { kind: "none", available: false, editId },
+            ...(attachmentFiles.length > 0 ? { attachments: task.attachments } : {}),
             status: task.status,
             priority: task.priority,
             dueDate: task.dueDate,
             assigneeId: task.assigneeId,
         };
     } catch (error) {
-        return failureFromError(error);
+        return attachmentFailureFromError(error);
     }
 }
 

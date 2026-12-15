@@ -60,6 +60,11 @@ export interface PbRequestOptions {
     signal?: AbortSignal;
 }
 
+export interface PbFormRequestOptions {
+    method?: "POST" | "PATCH";
+    signal?: AbortSignal;
+}
+
 const POCKETBASE_URL = serverConfig.pocketbaseUrl;
 // Workspace writes can move documents and folders through the soft-delete
 // trash routes. Chat passes its own 8-second signal; REST and MCP use this
@@ -89,6 +94,37 @@ function mapStatus(status: number): ToolFailure {
         return failure("unavailable", "The workspace is busy. Try again in a moment.");
     }
     return failure("unavailable", "The workspace is unavailable right now.");
+}
+
+async function handleResponse<T extends object>(response: Response): Promise<ToolResult<T>> {
+    if (!response.ok) {
+        return mapStatus(response.status);
+    }
+
+    if (response.status === 204) {
+        return { ok: true } as ToolResult<T>;
+    }
+
+    let text: string;
+    try {
+        text = await response.text();
+    } catch {
+        return failure("unavailable", "The workspace returned an unreadable response.");
+    }
+
+    if (!text.trim()) {
+        return { ok: true } as ToolResult<T>;
+    }
+
+    try {
+        const data = JSON.parse(text) as unknown;
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+            return failure("unavailable", "The workspace returned an unreadable response.");
+        }
+        return { ok: true, ...(data as T) };
+    } catch {
+        return failure("unavailable", "The workspace returned an unreadable response.");
+    }
 }
 
 /**
@@ -134,34 +170,51 @@ export async function pbRequest<T extends object = Record<string, never>>(
         return failure("unavailable", "The workspace is unavailable right now.");
     }
 
-    if (!response.ok) {
-        return mapStatus(response.status);
+    return handleResponse<T>(response);
+}
+
+/**
+ * Call a PocketBase REST path with a multipart FormData body and the caller's
+ * token. The runtime sets the multipart boundary, so no Content-Type header is
+ * added. Failures map through the same status-only, model-safe contract as
+ * pbRequest; upstream response bodies are never exposed.
+ */
+export async function pbRequestForm<T extends object = Record<string, never>>(
+    path: string,
+    context: ToolContext,
+    form: FormData,
+    options: PbFormRequestOptions = {},
+): Promise<ToolResult<T>> {
+    if (!context.authHeader) {
+        return failure("unauthorized", "Sign in to use the workspace.");
     }
 
-    if (response.status === 204) {
-        return { ok: true } as ToolResult<T>;
+    const { method = "POST", signal: externalSignal } = options;
+    const signal = externalSignal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
+    const headers: Record<string, string> = {
+        Authorization: context.authHeader,
+        Accept: "application/json",
+    };
+    if (context.actor === "ai") {
+        headers["X-Nana-Actor"] = "ai";
     }
 
-    let text: string;
+    let response: Response;
     try {
-        text = await response.text();
+        response = await fetch(`${POCKETBASE_URL}${path}`, {
+            method,
+            headers,
+            body: form,
+            signal,
+        });
     } catch {
-        return failure("unavailable", "The workspace returned an unreadable response.");
-    }
-
-    if (!text.trim()) {
-        return { ok: true } as ToolResult<T>;
-    }
-
-    try {
-        const data = JSON.parse(text) as unknown;
-        if (!data || typeof data !== "object" || Array.isArray(data)) {
-            return failure("unavailable", "The workspace returned an unreadable response.");
+        if (signal.aborted) {
+            return failure("unavailable", "The workspace took too long to respond.");
         }
-        return { ok: true, ...(data as T) };
-    } catch {
-        return failure("unavailable", "The workspace returned an unreadable response.");
+        return failure("unavailable", "The workspace is unavailable right now.");
     }
+
+    return handleResponse<T>(response);
 }
 
 /** Convenience wrapper for read-only PocketBase requests. */

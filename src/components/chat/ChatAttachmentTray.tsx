@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   DocumentTextIcon,
   PhotoIcon,
@@ -15,8 +16,27 @@ interface ChatAttachmentTrayProps {
 }
 
 function AttachmentIcon({ attachment }: { attachment: PendingChatAttachment }) {
-  if (attachment.kind === 'image') {
-    return <PhotoIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />;
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const isImage = attachment.kind === 'image';
+
+  useEffect(() => {
+    if (!isImage) return;
+    const url = URL.createObjectURL(attachment.file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [attachment.file, isImage]);
+
+  if (isImage) {
+    return previewUrl ? (
+      <img
+        src={previewUrl}
+        alt=""
+        className="h-6 w-6 shrink-0 rounded-[4px] border border-line object-cover"
+        aria-hidden="true"
+      />
+    ) : (
+      <PhotoIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+    );
   }
   return <DocumentTextIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />;
 }

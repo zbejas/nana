@@ -444,7 +444,8 @@ export function createChatTools(context: ToolContext, options: ChatToolOptions =
         create_task: tool({
             description:
                 "Create a task on an existing board. Status must be a column slug on that board, `planned`, or `archived`. " +
-                "The board must not be in trash.",
+                "The board must not be in trash. Optional attachmentIds from the conversation's attachment manifest " +
+                "copy those files onto the task.",
             inputSchema: createTaskInputSchema,
             execute: instrument<CreateTaskInput, Awaited<ReturnType<typeof createTaskTool>>>(
                 "create_task",
@@ -454,7 +455,8 @@ export function createChatTools(context: ToolContext, options: ChatToolOptions =
         update_task: tool({
             description:
                 "Update a task's title, description, status, priority, due date, or assignee. " +
-                "Only assign someone who can already access the board.",
+                "Optional attachmentIds from the conversation's attachment manifest copy conversation files onto the task; " +
+                "it can be supplied without other fields. Only assign someone who can already access the board.",
             inputSchema: updateTaskInputSchema,
             execute: instrument<UpdateTaskInput, Awaited<ReturnType<typeof updateTaskTool>>>(
                 "update_task",

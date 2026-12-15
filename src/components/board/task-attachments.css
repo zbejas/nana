@@ -74,6 +74,21 @@
   -webkit-line-clamp: 3;
 }
 
+.task-attachment__cover {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  padding: 0.1rem 0.35rem;
+  color: var(--ink-secondary);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+
 .task-attachment__actions {
   position: absolute;
   top: 0.25rem;

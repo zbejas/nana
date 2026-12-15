@@ -331,6 +331,9 @@ export function BoardPage() {
   }, [tasks]);
 
   const counts = useMemo(() => summarizeTaskCounts(tasks, columns), [tasks, columns]);
+  const donePercent = counts.total > 0
+    ? Math.round((counts.done / counts.total) * 100)
+    : 0;
   const taskCountsByStatus = useMemo(() => {
     const result: Record<string, number> = {};
     for (const status of Object.keys(byStatus)) result[status] = byStatus[status]?.length ?? 0;
@@ -1088,6 +1091,24 @@ export function BoardPage() {
                 <span className="text-[13px] font-medium tabular-nums text-ink">{counts.done}</span>
                 done
               </span>
+              {counts.total > 0 && (
+                <span className="inline-flex items-center gap-2" title={`${counts.done} of ${counts.total} tasks done`}>
+                  <span
+                    className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-sunken sm:w-24"
+                    role="progressbar"
+                    aria-label="Board progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={donePercent}
+                  >
+                    <span
+                      className="block h-full rounded-full bg-signal-bright transition-[width] duration-300 ease-out"
+                      style={{ width: `${donePercent}%` }}
+                    />
+                  </span>
+                  <span className="text-[11px] tabular-nums text-ink-muted">{donePercent}%</span>
+                </span>
+              )}
               <span aria-hidden="true" className="text-line-strong">·</span>
               <span className="inline-flex items-baseline gap-1.5">
                 <span className="text-[13px] font-medium tabular-nums text-ink">{columns.length}</span>

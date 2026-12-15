@@ -5,6 +5,7 @@ import {
     attachmentKind,
     attachmentMimeType,
     describeAttachment,
+    firstImageAttachment,
     normalizeAttachmentNames,
 } from "../../src/lib/attachments";
 
@@ -49,5 +50,12 @@ describe("attachment metadata", () => {
             normalizeAttachmentNames([" a_1.png ", "a_1.png", 7, "", "b_2.pdf"], 2),
         ).toEqual(["a_1.png", "b_2.pdf"]);
         expect(normalizeAttachmentNames("not-an-array")).toEqual([]);
+    });
+
+    test("picks the first image as the card cover", () => {
+        expect(firstImageAttachment(["brief_ab12.pdf", "notes_ab12.md", "shot_ab12.png", "other_ab12.jpg"]))
+            .toBe("shot_ab12.png");
+        expect(firstImageAttachment(["brief_ab12.pdf"])).toBeNull();
+        expect(firstImageAttachment(undefined)).toBeNull();
     });
 });

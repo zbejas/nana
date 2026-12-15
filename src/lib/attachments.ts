@@ -72,6 +72,17 @@ export function describeAttachment(filename: string): AttachmentInfo {
     };
 }
 
+/** The first image attachment, used as the task card cover background. */
+export function firstImageAttachment(filenames: unknown): string | null {
+    if (!Array.isArray(filenames)) return null;
+    for (const filename of filenames) {
+        if (typeof filename === "string" && filename.trim() && attachmentKind(filename) === "image") {
+            return filename;
+        }
+    }
+    return null;
+}
+
 /** Normalize a PocketBase file-field value into unique stored filenames. */
 export function normalizeAttachmentNames(value: unknown, maxItems = 20): string[] {
     if (!Array.isArray(value)) return [];

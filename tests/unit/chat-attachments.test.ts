@@ -8,6 +8,7 @@ import {
     extractAttachmentText,
     sanitizeAttachmentName,
 } from "../../src/api/chat/attachments";
+import { attachmentManifestText } from "../../src/api/chat";
 import { sanitizeAttachmentRef } from "../../src/api/chat/types";
 import { DEFAULT_AI_ATTACHMENT_SETTINGS, type AIModelCapabilities } from "../../src/lib/ai/types";
 
@@ -188,6 +189,27 @@ describe("attachment limits and model capabilities", () => {
             [{ kind: "text", name: "notes.md", text: "hello" }],
             capabilities({ vision: false, files: false }),
         )).not.toThrow();
+    });
+});
+
+describe("attachment manifest", () => {
+    test("lists each attachment name, id, and kind for the model", () => {
+        const manifest = attachmentManifestText([
+            { id: "abc123", name: "image.png", kind: "image" },
+            { id: "def456", name: "notes.txt", kind: "text" },
+        ]);
+        expect(manifest).toBe([
+            "Attachments in this message (reference by id to copy onto a task):",
+            "- image.png (id: abc123, kind: image)",
+            "- notes.txt (id: def456, kind: text)",
+        ].join("\n"));
+    });
+
+    test("returns nothing without attachments and sanitizes display names", () => {
+        expect(attachmentManifestText([])).toBe("");
+        expect(attachmentManifestText([
+            { id: "abc123", name: "bad\nname\u0000.txt", kind: "text" },
+        ])).toContain("- bad name .txt (id: abc123, kind: text)");
     });
 });
 

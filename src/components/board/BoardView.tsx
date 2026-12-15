@@ -163,7 +163,7 @@ export function BoardView({
               <h2 className="min-w-0 truncate text-[12px] font-semibold tracking-[-0.005em] text-ink">
                 {column.name}
               </h2>
-              <span className="shrink-0 text-[11px] font-medium tabular-nums text-ink-muted">
+              <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border border-line bg-surface px-1.5 text-[10.5px] font-medium tabular-nums text-ink-muted">
                 {tasks.length}
               </span>
               {canEdit && (
@@ -258,6 +258,10 @@ export function BoardView({
                         Clear filters
                       </button>
                     </>
+                  ) : isDropColumn ? (
+                    <p className="font-medium text-signal">
+                      Drop to add to {column.name.toLowerCase()}.
+                    </p>
                   ) : (
                     <p>
                       Nothing here yet.

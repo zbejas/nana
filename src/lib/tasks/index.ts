@@ -97,7 +97,10 @@ export interface CreateTaskData {
 }
 
 /** Form-shaped task data; the board and its order are supplied by the page. */
-export type TaskDraft = Omit<CreateTaskData, 'board' | 'board_order'>;
+export type TaskDraft = Omit<CreateTaskData, 'board' | 'board_order'> & {
+  /** Optional files uploaded after the task is created. */
+  files?: File[];
+};
 
 /** Board ownership is fixed at creation; updates cannot move a task to another board. */
 export type UpdateTaskData = Partial<Omit<CreateTaskData, 'board'>>;
