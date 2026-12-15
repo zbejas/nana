@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import {
   attachmentModelWarning,
   classifyChatFile,
+  filesFromClipboard,
   formatChatFileSize,
+  normalizePastedFile,
 } from '../../src/lib/chat/attachments';
 import type { AIChatModelOption } from '../../src/lib/ai/types';
 
@@ -38,6 +40,31 @@ describe('chat attachment helpers', () => {
     expect(classifyChatFile(file('vector.svg', 'image/svg+xml'))).toBeNull();
     expect(classifyChatFile(file('archive.zip', 'application/zip'))).toBeNull();
     expect(classifyChatFile(file('photo.png', 'image/pngx'))).toBeNull();
+  });
+
+  test('falls back to the extension when a paste has no MIME type', () => {
+    expect(classifyChatFile(file('screenshot.png', ''))).toBe('image');
+    expect(classifyChatFile(file('report.PDF', 'application/octet-stream'))).toBe('pdf');
+    expect(classifyChatFile(file('notes.markdown', ''))).toBe('text');
+    expect(classifyChatFile(file('archive.zip', ''))).toBeNull();
+  });
+
+  test('extracts pasted files and names unnamed screenshots', () => {
+    const screenshot = new File(['png'], '', { type: 'image/png' });
+    const report = new File(['pdf'], 'report.pdf', { type: 'application/pdf' });
+    const files = filesFromClipboard({
+      items: [
+        { kind: 'file', getAsFile: () => screenshot },
+        { kind: 'string', getAsFile: () => null },
+        { kind: 'file', getAsFile: () => report },
+      ],
+    });
+    expect(files).toHaveLength(2);
+    expect(files[0]?.name).toMatch(/^pasted-image-.+\.png$/);
+    expect(files[0]?.type).toBe('image/png');
+    expect(files[1]).toBe(report);
+    expect(normalizePastedFile(report, 0)).toBe(report);
+    expect(filesFromClipboard(null)).toEqual([]);
   });
 
   test('formats sizes for chips', () => {

@@ -282,7 +282,7 @@ Rules:
 | API key create/revoke, hashed storage, session-only management | `tests/api/api-keys.test.ts` |
 | API key access/scope on REST and MCP, read-only tool filtering | `tests/api/api-keys.test.ts` + `tests/unit/api-key-scope.test.ts` |
 | Chat route, mode/context validation, provider validation, conversation persistence, status | `tests/api/chat.test.ts` |
-| Chat attachment upload, magic-byte/type checks, limits, ownership, drafts, binding | `tests/api/chat-attachments.test.ts` + `tests/unit/chat-attachments.test.ts` |
+| Chat attachment upload, magic-byte/type checks, limits, ownership, drafts, binding, and copying onto tasks | `tests/api/chat-attachments.test.ts` + `tests/unit/chat-attachments.test.ts` |
 | Chat read tool, completeness, bounds, offsets, or scoping | `tests/api/chat-tools.test.ts` + `tests/unit/chat-input-schemas.test.ts` |
 | Chat write tool, revision, edit card, or undo | `tests/api/chat-write-tools.test.ts` + `tests/unit/chat-version-token.test.ts` |
 | Shared-note status/access, group conversation, sender labels, paused history | `tests/api/chat-group.test.ts` |

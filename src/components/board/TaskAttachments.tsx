@@ -7,7 +7,7 @@ import {
   PhotoIcon,
   TrashIcon,
 } from '@heroicons/react/20/solid';
-import { describeAttachment } from '../../lib/attachments';
+import { describeAttachment, firstImageAttachment } from '../../lib/attachments';
 import { getTaskAttachmentUrl, updateTaskAttachments, type Task } from '../../lib/tasks';
 import { IconButton, Spinner, cn } from '../ui';
 import { LazyAttachmentViewer } from '../modals/LazyAttachmentViewer';
@@ -32,6 +32,7 @@ export function TaskAttachments({ task, canEdit, onUpdated }: TaskAttachmentsPro
   const [viewer, setViewer] = useState<{ url: string; filename: string } | null>(null);
 
   const attachments = task.attachments ?? [];
+  const coverFilename = firstImageAttachment(attachments);
   const remaining = Math.max(0, MAX_FILES - attachments.length);
 
   const upload = async (files: File[]) => {
@@ -213,6 +214,9 @@ export function TaskAttachments({ task, canEdit, onUpdated }: TaskAttachmentsPro
                     <span className="task-attachment__caption">{info.name}</span>
                   )}
                 </button>
+                {filename === coverFilename && (
+                  <span className="task-attachment__cover">Cover</span>
+                )}
 
                 <div className="task-attachment__actions">
                   {info.kind === 'file' && (
@@ -264,7 +268,7 @@ export function TaskAttachments({ task, canEdit, onUpdated }: TaskAttachmentsPro
 
       {attachments.length > 0 && (
         <p className="task-panel__hint">
-          {attachments.length} of {MAX_FILES} files. Click an image to preview it.
+          {attachments.length} of {MAX_FILES} files. Click an image to preview it. The first image becomes the card background.
         </p>
       )}
 

@@ -17,8 +17,13 @@ const MAX_CHAT_DOCK_WIDTH = 720;
 const DEFAULT_CHAT_DOCK_WIDTH = 400;
 const CHAT_HISTORY_WIDTH = 256;
 
+const MIN_TASK_PANEL_WIDTH = 360;
+const MAX_TASK_PANEL_WIDTH = 960;
+const DEFAULT_TASK_PANEL_WIDTH = 704;
+
 const SIDEBAR_WIDTH_STORAGE_KEY = 'nana-sidebar-width';
 const CHAT_DOCK_WIDTH_STORAGE_KEY = 'nana-chat-dock-width';
+const TASK_PANEL_WIDTH_STORAGE_KEY = 'nana-task-panel-width';
 const AUTO_SAVE_DELAY_STORAGE_KEY = 'nana-auto-save-delay';
 const DEFAULT_HOMEPAGE_STORAGE_KEY = 'nana-default-homepage';
 const LAST_NON_DOCUMENT_ROUTE_STORAGE_KEY = 'nana-last-non-document-route';
@@ -125,6 +130,55 @@ export {
     MAX_CHAT_DOCK_WIDTH,
     DEFAULT_CHAT_DOCK_WIDTH,
     CHAT_HISTORY_WIDTH,
+};
+
+// ===== TASK PANEL SETTINGS =====
+
+export function getTaskPanelWidth(): number {
+    try {
+        const stored = localStorage.getItem(TASK_PANEL_WIDTH_STORAGE_KEY);
+        if (stored) {
+            const width = parseInt(stored, 10);
+            if (!isNaN(width) && width >= MIN_TASK_PANEL_WIDTH && width <= MAX_TASK_PANEL_WIDTH) {
+                return width;
+            }
+        }
+    } catch (error) {
+        log.error('Failed to read task panel width from localStorage', error);
+    }
+    return DEFAULT_TASK_PANEL_WIDTH;
+}
+
+export function setTaskPanelWidth(width: number): void {
+    try {
+        const clampedWidth = Math.max(MIN_TASK_PANEL_WIDTH, Math.min(MAX_TASK_PANEL_WIDTH, width));
+        localStorage.setItem(TASK_PANEL_WIDTH_STORAGE_KEY, clampedWidth.toString());
+        window.dispatchEvent(new CustomEvent('task-panel-width-change', { detail: clampedWidth }));
+    } catch (error) {
+        log.error('Failed to save task panel width to localStorage', error);
+    }
+}
+
+export function useTaskPanelWidth() {
+    const [width, setWidth] = React.useState(() => getTaskPanelWidth());
+
+    React.useEffect(() => {
+        const handleChange = (event: Event) => {
+            const customEvent = event as CustomEvent<number>;
+            setWidth(customEvent.detail);
+        };
+
+        window.addEventListener('task-panel-width-change', handleChange);
+        return () => window.removeEventListener('task-panel-width-change', handleChange);
+    }, []);
+
+    return width;
+}
+
+export {
+    MIN_TASK_PANEL_WIDTH,
+    MAX_TASK_PANEL_WIDTH,
+    DEFAULT_TASK_PANEL_WIDTH,
 };
 
 // ===== AUTO SAVE DELAY =====

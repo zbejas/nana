@@ -1,8 +1,8 @@
-import { useCallback, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { LockClosedIcon, PaperClipIcon, PaperAirplaneIcon, StopIcon } from '@heroicons/react/24/outline';
 import { ChatAttachmentTray } from './ChatAttachmentTray';
 import { ChatContextUsage } from './ChatContextUsage';
-import { CHAT_ATTACHMENT_ACCEPT } from '../../lib/chat/attachments';
+import { CHAT_ATTACHMENT_ACCEPT, filesFromClipboard } from '../../lib/chat/attachments';
 import type { AIChatModelOption } from '../../lib/ai/types';
 import type { ChatUsage } from '../../api/chat/types';
 import type { ChatMode, PendingChatAttachment } from '../../lib/chat/types';
@@ -36,7 +36,7 @@ interface ChatComposerProps {
   uploadingAttachments?: boolean;
   attachmentError?: string | null;
   attachmentWarning?: string | null;
-  onAddFiles?: (files: FileList | null) => void;
+  onAddFiles?: (files: FileList | File[] | null) => void;
   onRemoveAttachment?: (localId: string) => void;
 }
 
@@ -66,6 +66,7 @@ export function ChatComposer({
   const fileRef = useRef<HTMLInputElement>(null);
   const ref = textareaRef ?? localRef;
   const id = useId();
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const tooLong = value.length > CHAT_MESSAGE_LIMIT;
   const nearLimit = value.length >= WARN_AT;
   const hasReadyAttachments = attachments.some(
@@ -130,6 +131,32 @@ export function ChatComposer({
     if (canSend) onSend();
   };
 
+  const canAddFiles = attachmentsEnabled && !disabled && !streaming && !uploadingAttachments;
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!canAddFiles) return;
+    const files = filesFromClipboard(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    onAddFiles?.(files);
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!canAddFiles || !Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    setDraggingFiles(true);
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!canAddFiles) return;
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    setDraggingFiles(false);
+    onAddFiles?.(files);
+  };
+
   return (
     <div className="w-full">
       {disabled && disabledReason && (
@@ -145,8 +172,18 @@ export function ChatComposer({
         className={`rounded-panel border p-1.5 transition-colors ${
           disabled
             ? 'border-line bg-surface-sunken/60'
-            : 'border-line bg-surface focus-within:border-signal/50 focus-within:ring-4 focus-within:ring-signal/10'
+            : draggingFiles
+              ? 'border-signal bg-surface ring-4 ring-signal/10'
+              : 'border-line bg-surface focus-within:border-signal/50 focus-within:ring-4 focus-within:ring-signal/10'
         }`}
+        onDragEnter={handleDragOver}
+        onDragOver={handleDragOver}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setDraggingFiles(false);
+          }
+        }}
+        onDrop={handleDrop}
       >
         {attachmentsEnabled && (
           <ChatAttachmentTray
@@ -166,6 +203,7 @@ export function ChatComposer({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           disabled={disabled}
           placeholder={disabled
             ? 'Chat is paused'
@@ -197,7 +235,7 @@ export function ChatComposer({
                   onClick={() => fileRef.current?.click()}
                   disabled={disabled || streaming || uploadingAttachments}
                   aria-label="Attach files"
-                  title="Attach files"
+                  title="Attach files or paste an image"
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-line bg-surface text-ink-muted transition-colors hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8"
                 >
                   <PaperClipIcon className="h-[1.05rem] w-[1.05rem]" aria-hidden="true" />
@@ -214,7 +252,11 @@ export function ChatComposer({
               </span>
             ) : (
               <span className="hidden select-none text-[11.5px] text-ink-muted sm:block">
-                {disabled ? 'Read-only' : 'Enter to send · Shift+Enter for a new line'}
+                {disabled
+                  ? 'Read-only'
+                  : attachmentsEnabled
+                    ? 'Enter to send · Shift+Enter for a new line · Paste images'
+                    : 'Enter to send · Shift+Enter for a new line'}
               </span>
             )}
           </div>

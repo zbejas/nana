@@ -1,9 +1,11 @@
 import { describeAttachment, normalizeAttachmentNames } from "../../lib/attachments";
 import { stripMarkdown } from "../../lib/tasks/text";
 import { sanitizeHtml } from "../../lib/sanitize";
+import { sanitizeAttachmentName } from "../chat/attachments";
 import { escapeFilterString } from "../chat/tools/text";
 import {
     pbRequest,
+    pbRequestForm,
     queryString,
     type PBListResponse,
     type ToolContext,
@@ -118,6 +120,35 @@ export interface MoveTaskInput {
     boardId?: string;
     status?: TaskStatus;
     boardOrder?: number;
+}
+
+export interface TaskAttachmentFile {
+    name: string;
+    mimeType: string;
+    data: Uint8Array;
+}
+
+const MAX_TASK_ATTACHMENTS = 20;
+
+const ATTACHMENT_EXTENSIONS_BY_MIME: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "application/pdf": "pdf",
+    "text/plain": "txt",
+    "text/markdown": "md",
+    "text/csv": "csv",
+    "application/json": "json",
+};
+
+/** Keep a usable extension so the UI and MCP can classify copied files. */
+function taskAttachmentFileName(name: string, mimeType: string): string {
+    const safe = sanitizeAttachmentName(name);
+    if (/\.[a-z0-9]+$/i.test(safe)) return safe;
+    const mime = (mimeType || "").split(";")[0]?.trim().toLowerCase() ?? "";
+    const extension = ATTACHMENT_EXTENSIONS_BY_MIME[mime];
+    return extension ? `${safe}.${extension}` : safe;
 }
 
 const TASK_FIELDS = [
@@ -471,6 +502,51 @@ export async function updateTask(
 
     const path = `/api/collections/tasks/records/${encodeURIComponent(current.id)}`;
     const record = unwrap(await pbRequest<PBTaskRecord>(path, context, { method: "PATCH", body }));
+    return toTaskDto(record);
+}
+
+/**
+ * Append files to a task's protected attachments field without dropping the
+ * files already stored there. One multipart PATCH keeps the operation atomic;
+ * the caller token and AI actor header flow through pbRequestForm.
+ */
+export async function addTaskAttachments(
+    context: ToolContext,
+    surface: Surface = "user",
+    taskId: string,
+    files: ReadonlyArray<TaskAttachmentFile>,
+): Promise<TaskDto> {
+    assertWritable(context);
+    const task = await getTask(context, surface, taskId);
+    if (!task.boardId) throw notFound();
+    await activeBoard(context, surface, task.boardId);
+
+    const existing = task.attachments
+        .map((attachment) => attachment.filename)
+        .filter((filename): filename is string => Boolean(filename));
+    if (existing.length + files.length > MAX_TASK_ATTACHMENTS) {
+        throw badRequest(`A task can have at most ${MAX_TASK_ATTACHMENTS} attachments.`);
+    }
+    if (files.length === 0) return task;
+
+    const form = new FormData();
+    for (const filename of existing) {
+        form.append("attachments", filename);
+    }
+    for (const file of files) {
+        const name = taskAttachmentFileName(file.name, file.mimeType);
+        const bytes = file.data.slice();
+        form.append(
+            "attachments",
+            new File([bytes.buffer as ArrayBuffer], name, {
+                type: file.mimeType || "application/octet-stream",
+            }),
+            name,
+        );
+    }
+
+    const path = `/api/collections/tasks/records/${encodeURIComponent(task.id)}`;
+    const record = unwrap(await pbRequestForm<PBTaskRecord>(path, context, form, { method: "PATCH" }));
     return toTaskDto(record);
 }
 

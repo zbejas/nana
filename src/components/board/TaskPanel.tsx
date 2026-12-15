@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -36,6 +37,11 @@ import {
 } from '../../lib/tasks';
 import { listShareLinks } from '../../lib/sharing';
 import { useAuth } from '../../lib/auth';
+import {
+  MAX_TASK_PANEL_WIDTH,
+  MIN_TASK_PANEL_WIDTH,
+  useTaskPanelWidth,
+} from '../../lib/settings';
 import { useToasts } from '../../state/hooks';
 import {
   Button,
@@ -59,6 +65,7 @@ import { TaskSubtasks } from './TaskSubtasks';
 import { TaskRelations } from './TaskRelations';
 import { TaskActivity } from './TaskActivity';
 import { TaskComments } from './TaskComments';
+import { TaskPanelResizeHandle } from './TaskPanelResizeHandle';
 import { formatRelativeDate } from './dates';
 import { useIsMobile } from './TaskQuickPickers';
 import {
@@ -136,6 +143,27 @@ export function TaskPanel({
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
+  const taskPanelWidth = useTaskPanelWidth();
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window === 'undefined' ? 1280 : window.innerWidth,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => setViewportWidth(window.innerWidth);
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const taskPanelMaxWidth = Math.max(
+    MIN_TASK_PANEL_WIDTH,
+    Math.min(MAX_TASK_PANEL_WIDTH, viewportWidth - 24),
+  );
+  const taskPanelRenderWidth = Math.max(
+    MIN_TASK_PANEL_WIDTH,
+    Math.min(taskPanelMaxWidth, taskPanelWidth),
+  );
 
   const [task, setTask] = useState<Task | null>(null);
   const [board, setBoard] = useState<Board | null>(null);
@@ -867,6 +895,7 @@ export function TaskPanel({
   return createPortal(
     <>
       <aside
+        id="nana-task-panel"
         ref={panelRef}
         role="dialog"
         aria-modal={isMobile ? 'true' : 'false'}
@@ -874,7 +903,11 @@ export function TaskPanel({
         aria-busy={loadState === 'loading' || undefined}
         tabIndex={-1}
         className="task-panel"
+        style={{ '--task-panel-width': `${taskPanelRenderWidth}px` } as CSSProperties}
       >
+        {!isMobile && (
+          <TaskPanelResizeHandle width={taskPanelRenderWidth} maxWidth={taskPanelMaxWidth} />
+        )}
         <header className="task-panel__header">
           <div className="task-panel__header-row">
             <div className="task-panel__identity">
@@ -1195,13 +1228,15 @@ export function TaskPanel({
                           scheduleDescriptionSave(value);
                         }}
                         placeholder="Add context, acceptance criteria, links…"
-                        minHeight={96}
+                        minHeight={180}
                         ariaLabel="Task description"
                         showToolbar
                         enableSlash
+                        resizable
+                        resizeStorageKey="nana-task-description-height"
                       />
                       <p className="task-panel__hint">
-                        Markdown. Saves after you stop typing. ⌘/Ctrl + Enter saves now.
+                        Markdown. Saves after you stop typing. Drag the corner to resize. ⌘/Ctrl + Enter saves now.
                       </p>
                     </div>
                   ) : description.trim() ? (
@@ -1210,7 +1245,7 @@ export function TaskPanel({
                         value={description}
                         onChange={() => {}}
                         readOnly
-                        minHeight={96}
+                        minHeight={180}
                         ariaLabel="Task description"
                         showToolbar={false}
                         enableSlash={false}

@@ -10,7 +10,8 @@ import {
   PlusIcon,
 } from '@heroicons/react/20/solid';
 import type { BoardColumn } from '../../lib/boards';
-import type { Task, TaskDraft } from '../../lib/tasks';
+import { firstImageAttachment } from '../../lib/attachments';
+import { getTaskAttachmentUrl, type Task, type TaskDraft } from '../../lib/tasks';
 import {
   formatShortDate,
   formatTaskNumber,
@@ -105,6 +106,8 @@ export function TaskListRow({
   const overdue = isTaskOverdue(task, () => Boolean(column?.is_final));
   const extras = taskExtras(task);
   const numeric = formatTaskNumber(task);
+  const coverFilename = firstImageAttachment(task.attachments);
+  const coverUrl = coverFilename ? getTaskAttachmentUrl(task, coverFilename, '100x100') : null;
   const colorMap = new Map(labels.map((label) => [label.name, label.color]));
 
   const picker = (field: QuickField, element: HTMLElement) => {
@@ -169,6 +172,16 @@ export function TaskListRow({
           aria-label={`Open ${numeric ? `${numeric} ` : ''}${task.title || 'Untitled task'}`}
         >
           <span className="flex min-w-0 items-center gap-2">
+            {coverUrl && (
+              <img
+                src={coverUrl}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className="h-5 w-5 shrink-0 rounded-[4px] border border-line object-cover"
+                aria-hidden="true"
+              />
+            )}
             {numeric && <span className="shrink-0 text-[10.5px] tabular-nums text-ink-muted">{numeric}</span>}
             <span
               className={cn(

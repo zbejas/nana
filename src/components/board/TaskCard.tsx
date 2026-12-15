@@ -8,7 +8,8 @@ import {
   PaperClipIcon,
   PlusIcon,
 } from '@heroicons/react/20/solid';
-import type { Task } from '../../lib/tasks';
+import { firstImageAttachment } from '../../lib/attachments';
+import { getTaskAttachmentUrl, type Task } from '../../lib/tasks';
 import {
   formatShortDate,
   formatTaskNumber,
@@ -110,7 +111,12 @@ export function TaskCard({
       : null);
   const linkedNote = task.expand?.document;
   const extras = taskExtras(task);
-  const attachmentCount = Array.isArray(task.attachments) ? task.attachments.length : 0;
+  const attachments = Array.isArray(task.attachments) ? task.attachments : [];
+  const attachmentCount = attachments.length;
+  const coverFilename = firstImageAttachment(attachments);
+  const coverUrl = coverFilename
+    ? getTaskAttachmentUrl(task, coverFilename, '800x0')
+    : null;
   const colorMap = labelColorMap(labels);
   const visibleLabels = display.labels ? task.labels.slice(0, 2) : [];
   const extraLabelCount = display.labels ? Math.max(0, task.labels.length - 2) : 0;
@@ -207,8 +213,23 @@ export function TaskCard({
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
-      className={cn('board-card', draggable ? 'cursor-grab' : 'cursor-default')}
+      className={cn(
+        'board-card',
+        coverUrl && 'board-card--cover',
+        draggable ? 'cursor-grab' : 'cursor-default',
+      )}
     >
+      {coverUrl && (
+        <span className="board-card-cover" aria-hidden="true">
+          <img
+            src={coverUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+          />
+        </span>
+      )}
       <button
         type="button"
         data-task-open

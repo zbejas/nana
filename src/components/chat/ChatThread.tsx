@@ -23,7 +23,7 @@ import { chatModelOptions } from '../../lib/chat/models';
 import { Spinner } from '../ui';
 import { pb } from '../../lib/pocketbase';
 import { deleteChatAttachment, uploadChatAttachment } from '../../lib/chat/client';
-import { attachmentModelWarning, classifyChatFile } from '../../lib/chat/attachments';
+import { attachmentModelWarning, classifyChatFile, normalizePastedFile } from '../../lib/chat/attachments';
 import { findChatModel } from '../../lib/chat/models';
 import type { PendingChatAttachment } from '../../lib/chat/types';
 
@@ -241,9 +241,9 @@ export function ChatThread({
     .reverse()
     .find((message) => message.role === 'assistant' && message.usage)?.usage ?? null;
 
-  const addFiles = useCallback((files: FileList | null) => {
+  const addFiles = useCallback((files: FileList | File[] | null) => {
     if (!files || files.length === 0 || groupChat || !attachmentLimits?.enabled || active || uploadingAttachments) return;
-    const incoming = Array.from(files);
+    const incoming = Array.from(files).map((file, index) => normalizePastedFile(file, index));
     let next = [...attachmentsRef.current];
     let total = next.reduce((sum, attachment) => sum + attachment.size, 0);
     const added: PendingChatAttachment[] = [];

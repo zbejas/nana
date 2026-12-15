@@ -460,7 +460,8 @@
     user-select: none;
   }
 
-  /* Inline editors grow with their content up to a reading cap. */
+  /* Inline editors grow with their content. A manual height is owned by the
+     frame wrapper and scrolls inside ProseMirror. */
   .nana-milkdown--inline .nana-milkdown-surface {
     flex: 0 1 auto;
     min-height: 0;
@@ -472,8 +473,7 @@
 
   .nana-milkdown--inline .ProseMirror {
     height: auto;
-    max-height: 24rem;
-    padding: 0.7rem 0.85rem;
+    padding: 0.85rem 0.95rem;
     overflow-y: auto;
     font-size: 14px;
     line-height: 1.65;
@@ -749,6 +749,97 @@
     .nana-source .nana-ai-diff-delete {
       animation: none;
     }
+  }
+}
+
+/* Inline editor frame and manual resize. Unlayered so the frame controls its
+   flex children and an exact height fills the surface instead of the auto
+   content height used by the base inline editor. */
+.nana-inline-editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nana-inline-editor > .nana-milkdown {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.nana-inline-editor .nana-milkdown--inline .nana-milkdown-surface {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.nana-inline-editor .nana-milkdown--inline .nana-milkdown-surface > .milkdown {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+}
+
+.nana-inline-editor .nana-milkdown--inline .ProseMirror {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.nana-inline-editor--sized .nana-milkdown--inline .nana-milkdown-surface {
+  flex: 1 1 0%;
+}
+
+.nana-inline-editor--sized .nana-milkdown--inline .ProseMirror {
+  height: auto;
+  max-height: none;
+  overflow-y: auto;
+}
+
+.nana-inline-editor__resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  opacity: 0.55;
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+  transition:
+    opacity 140ms ease,
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.nana-inline-editor__resize-handle:hover,
+.nana-inline-editor__resize-handle:focus-visible {
+  opacity: 1;
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.nana-inline-editor__resize-handle:focus-visible {
+  outline: 1px solid var(--signal);
+  outline-offset: 1px;
+}
+
+.nana-inline-editor__resize-grip {
+  width: 0.75rem;
+  height: 0.75rem;
+  pointer-events: none;
+}
+
+@media (hover: none) {
+  .nana-inline-editor__resize-handle {
+    opacity: 0.8;
   }
 }
 

@@ -488,6 +488,79 @@ export async function loadAttachmentRecordsForHistory(
     }
 }
 
+export interface ConversationAttachmentFile {
+    id: string;
+    name: string;
+    mimeType: string;
+    kind: ChatAttachmentKind;
+    data: Uint8Array;
+}
+
+/**
+ * Load bound conversation attachments for copying onto a task. Every id must
+ * resolve to a caller-owned record in this exact conversation; missing,
+ * foreign, draft, or other-conversation ids all return the same safe 404 so
+ * the tool cannot probe for attachment ids. Bytes are fetched server-side.
+ */
+export async function loadConversationAttachmentsForCopy(
+    authHeader: string,
+    userId: string,
+    conversationId: string,
+    ids: readonly string[],
+): Promise<ConversationAttachmentFile[]> {
+    if (!userId) {
+        throw new ChatAttachmentError(401, "Your session expired. Sign in again.");
+    }
+    const uniqueIds = normalizeIds(ids);
+    if (uniqueIds.length === 0) return [];
+    if (uniqueIds.length > MAX_ATTACHMENT_FILES) {
+        throw new ChatAttachmentError(
+            400,
+            `Too many attachments. The limit is ${MAX_ATTACHMENT_FILES}.`,
+            "too_many_attachments",
+        );
+    }
+    if (!conversationId || !/^[A-Za-z0-9]{1,64}$/.test(conversationId)) {
+        throw new ChatAttachmentError(404, "Attachment not found.", "not_found");
+    }
+
+    let records: PBChatAttachment[];
+    try {
+        records = await listAttachmentRecords(authHeader, userId, uniqueIds);
+    } catch (error) {
+        throw mapPocketBaseError(error, "Could not load attachments.");
+    }
+    if (records.length !== uniqueIds.length) {
+        throw new ChatAttachmentError(404, "Attachment not found.", "not_found");
+    }
+
+    const byId = new Map(records.map((record) => [record.id, record]));
+    const ordered = uniqueIds
+        .map((id) => byId.get(id))
+        .filter((record): record is PBChatAttachment => Boolean(record));
+    if (ordered.length !== uniqueIds.length) {
+        throw new ChatAttachmentError(404, "Attachment not found.", "not_found");
+    }
+    for (const record of ordered) {
+        if (record.author !== userId || record.conversation !== conversationId) {
+            throw new ChatAttachmentError(404, "Attachment not found.", "not_found");
+        }
+    }
+    validateStoredRecords(ordered, userId);
+
+    const files: ConversationAttachmentFile[] = [];
+    for (const record of ordered) {
+        files.push({
+            id: record.id,
+            name: record.name,
+            mimeType: record.mime_type,
+            kind: record.kind,
+            data: await fetchAttachmentBytes(authHeader, record),
+        });
+    }
+    return files;
+}
+
 /** Bind draft rows to the persisted user message after it has been created. */
 export async function bindAttachmentsToMessage(
     authHeader: string,
