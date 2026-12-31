@@ -14,6 +14,7 @@ import {
   parseTaskDate,
   toIsoDay,
 } from '../../lib/board-preferences';
+import { getUserAvatarUrl } from '../../lib/users';
 import { Avatar, Button, Input, cn } from '../ui';
 import type { BoardMember } from './useBoardMetadata';
 import {
@@ -258,7 +259,7 @@ export function TaskPickerBody({
                 disabled={busy}
                 onClick={() => void apply({ assignee: member.id })}
               >
-                <Avatar src={member.avatar} name={member.name} size="sm" className="h-5 w-5 text-[9px]" />
+                <Avatar src={getUserAvatarUrl(member)} name={member.name} size="sm" className="h-5 w-5 text-[9px]" />
                 <span className="min-w-0 flex-1 truncate">{member.name}</span>
               </OptionButton>
             ))}

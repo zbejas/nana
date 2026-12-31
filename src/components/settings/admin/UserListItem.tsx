@@ -1,6 +1,5 @@
 import { PencilIcon, TrashIcon } from '@heroicons/react/24/outline';
-import { pb } from '../../../lib/pocketbase';
-import type { User } from '../../../lib/users';
+import { getUserAvatarUrl, type User } from '../../../lib/users';
 import { Avatar, Badge, Card, IconButton } from '../../ui';
 
 interface UserListItemProps {
@@ -11,7 +10,7 @@ interface UserListItemProps {
 }
 
 export function UserListItem({ user, isCurrentUser, onEdit, onDelete }: UserListItemProps) {
-  const userAvatarUrl = user.avatar ? pb.files.getURL(user, user.avatar) : null;
+  const userAvatarUrl = getUserAvatarUrl(user);
 
   return (
     <Card

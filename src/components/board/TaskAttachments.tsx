@@ -9,7 +9,7 @@ import {
 } from '@heroicons/react/20/solid';
 import { describeAttachment, firstImageAttachment } from '../../lib/attachments';
 import { getTaskAttachmentUrl, updateTaskAttachments, type Task } from '../../lib/tasks';
-import { IconButton, Spinner, cn } from '../ui';
+import { AttachmentImage, IconButton, Spinner, cn } from '../ui';
 import { LazyAttachmentViewer } from '../modals/LazyAttachmentViewer';
 import { useToasts } from '../../state/hooks';
 import { TaskSection } from './TaskSection';
@@ -194,11 +194,16 @@ export function TaskAttachments({ task, canEdit, onUpdated }: TaskAttachmentsPro
                   title={info.name}
                 >
                   {info.kind === 'image' ? (
-                    <img
+                    <AttachmentImage
                       src={thumb}
                       alt={info.name}
                       loading="lazy"
                       className="task-attachment__image"
+                      fallback={
+                        <span className="task-attachment__image-fallback">
+                          <PhotoIcon className="h-5 w-5" aria-hidden="true" />
+                        </span>
+                      }
                     />
                   ) : (
                     <span className="task-attachment__file">

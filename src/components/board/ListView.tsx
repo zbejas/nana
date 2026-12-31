@@ -12,6 +12,8 @@ import {
 import type { BoardColumn } from '../../lib/boards';
 import { firstImageAttachment } from '../../lib/attachments';
 import { getTaskAttachmentUrl, type Task, type TaskDraft } from '../../lib/tasks';
+import { useAttachmentImage } from '../../lib/useAttachmentImage';
+import { getUserAvatarUrl } from '../../lib/users';
 import {
   formatShortDate,
   formatTaskNumber,
@@ -107,7 +109,9 @@ export function TaskListRow({
   const extras = taskExtras(task);
   const numeric = formatTaskNumber(task);
   const coverFilename = firstImageAttachment(task.attachments);
-  const coverUrl = coverFilename ? getTaskAttachmentUrl(task, coverFilename, '100x100') : null;
+  const cover = useAttachmentImage(
+    coverFilename ? getTaskAttachmentUrl(task, coverFilename, '100x100') : null
+  );
   const colorMap = new Map(labels.map((label) => [label.name, label.color]));
 
   const picker = (field: QuickField, element: HTMLElement) => {
@@ -172,14 +176,15 @@ export function TaskListRow({
           aria-label={`Open ${numeric ? `${numeric} ` : ''}${task.title || 'Untitled task'}`}
         >
           <span className="flex min-w-0 items-center gap-2">
-            {coverUrl && (
+            {cover.src && (
               <img
-                src={coverUrl}
+                src={cover.src}
                 alt=""
                 loading="lazy"
                 decoding="async"
                 className="h-5 w-5 shrink-0 rounded-[4px] border border-line object-cover"
                 aria-hidden="true"
+                onError={cover.onError}
               />
             )}
             {numeric && <span className="shrink-0 text-[10.5px] tabular-nums text-ink-muted">{numeric}</span>}
@@ -251,7 +256,7 @@ export function TaskListRow({
           >
             {member ? (
               <>
-                <Avatar src={member.avatar} name={member.name} size="sm" className="h-5 w-5 text-[9px]" />
+                <Avatar src={getUserAvatarUrl(member)} name={member.name} size="sm" className="h-5 w-5 text-[9px]" />
                 <span className="truncate text-[11px] text-ink-secondary">{member.name}</span>
               </>
             ) : (

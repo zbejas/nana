@@ -86,6 +86,11 @@ function getCachedFileToken(): string | null {
     return null;
 }
 
+/** Synchronously read the cached, unexpired attachment file token, if any. */
+export function getCachedAttachmentFileToken(): string | null {
+    return getCachedFileToken();
+}
+
 function setFileToken(url: string, token: string): string {
     if (!token) {
         return url;
@@ -105,6 +110,11 @@ function setFileToken(url: string, token: string): string {
         const separator = url.includes('?') ? '&' : '?';
         return `${url}${separator}token=${encodeURIComponent(token)}`;
     }
+}
+
+/** Add or replace the file token query parameter on a protected URL. */
+export function applyAttachmentFileToken(url: string, token: string): string {
+    return setFileToken(url, token);
 }
 
 export async function ensureAttachmentFileToken(forceRefresh: boolean = false): Promise<string> {
@@ -168,7 +178,7 @@ export function getAttachmentUrl(record: AttachmentRecord, filename: string, thu
 
 export async function getAttachmentUrlWithFreshToken(url: string): Promise<string> {
     const freshToken = await ensureAttachmentFileToken(true);
-    return setFileToken(url, freshToken);
+    return applyAttachmentFileToken(url, freshToken);
 }
 
 // Extract original filename by removing PocketBase's random suffix

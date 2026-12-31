@@ -351,6 +351,7 @@ export function labelToneClass(color: string | undefined): string {
 // ── Activity ────────────────────────────────────────────────────────
 
 export interface ActivityActor {
+  id?: string;
   name: string;
   isAi: boolean;
   isSystem: boolean;
@@ -366,6 +367,7 @@ export function activityActor(activity: TaskActivity): ActivityActor {
     return { name: label || 'System', isAi: false, isSystem: true };
   }
   return {
+    id: activity.expand?.actor?.id ?? activity.actor,
     name: activity.expand?.actor?.name || label || 'Someone',
     isAi: false,
     isSystem: false,

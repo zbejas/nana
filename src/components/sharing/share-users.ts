@@ -1,21 +1,15 @@
-import { pb } from '../../lib/pocketbase';
+import { getUserAvatarUrl } from '../../lib/users';
 
 /**
  * Share payloads carry the users avatar filename, not a URL. The rest of the
- * app renders avatars through the `/api/v1` file facade, so sharing does the
- * same instead of asking PocketBase for a private file path.
+ * app renders avatars through the `/api/v1` file facade, so sharing uses the
+ * same canonical avatar URL helper.
  */
 export function shareUserAvatarUrl(
-  user: { id: string; avatar?: string } | null | undefined,
-  thumb = '80x80'
+  user: { id?: string | null; avatar?: string | null } | null | undefined,
+  thumb = '100x100'
 ): string | null {
-  if (!user?.avatar || !user.id) return null;
-  const url = pb.files.getURL(
-    { id: user.id, collectionName: 'users' },
-    user.avatar,
-    { thumb }
-  );
-  return url || null;
+  return getUserAvatarUrl(user, thumb);
 }
 
 export function displayShareUserName(

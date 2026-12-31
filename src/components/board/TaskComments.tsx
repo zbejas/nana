@@ -14,6 +14,7 @@ import {
   type TaskCommentsResult,
 } from '../../lib/tasks';
 import { useAuth } from '../../lib/auth';
+import { getUserAvatarUrl } from '../../lib/users';
 import { Avatar, Button, ConfirmDialog, Spinner } from '../ui';
 import { MarkdownPreview } from '../MarkdownPreview';
 import { NanaInlineMarkdownEditor } from '../editor/milkdown/NanaInlineMarkdownEditor';
@@ -189,7 +190,7 @@ export function TaskComments({ taskId, canEdit, canComment, isOwner, onChanged }
                 return (
                   <li key={comment.id} className="task-comment">
                     <Avatar
-                      src={author?.avatar}
+                      src={getUserAvatarUrl(author)}
                       name={author?.name || 'Someone'}
                       className="task-comment__avatar h-6 w-6 text-[9px]"
                     />

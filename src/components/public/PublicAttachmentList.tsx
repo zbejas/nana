@@ -1,5 +1,6 @@
 import { DocumentIcon, DocumentTextIcon } from '@heroicons/react/24/outline';
 import { getOriginalFilename, isImageFile, isPdfFile, isTextFile } from '../../lib/documents';
+import { AttachmentImage } from '../ui';
 
 interface PublicAttachmentListProps {
     attachments: string[];
@@ -9,11 +10,12 @@ interface PublicAttachmentListProps {
 function AttachmentPreview({ filename, url }: { filename: string; url: string }) {
     if (isImageFile(filename)) {
         return (
-            <img
+            <AttachmentImage
                 src={url}
                 alt={getOriginalFilename(filename)}
                 className="h-full w-full object-cover"
                 loading="lazy"
+                fallback={<DocumentIcon className="h-4 w-4 text-ink-muted" />}
             />
         );
     }

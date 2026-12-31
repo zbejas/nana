@@ -2,6 +2,7 @@ import MDEditor from '@uiw/react-markdown-preview';
 import { rehypeNormalizeAlertClasses, rehypeSanitizePlugin } from '../lib/sanitize';
 import { rewriteLegacyFileUrl } from '../lib/legacy-urls';
 import { useTheme } from '../lib/theme';
+import { useAttachmentImage } from '../lib/useAttachmentImage';
 
 interface MarkdownPreviewProps {
   content: string;
@@ -10,19 +11,23 @@ interface MarkdownPreviewProps {
 
 /** Badges are small, wide images; keep them inline instead of card-sized. */
 function PreviewImage({ src, alt, onLoad, ...props }: any) {
+  const image = useAttachmentImage(src);
+  if (!image.src) return null;
+
   return (
     <img
-      src={rewriteLegacyFileUrl(src)}
+      {...props}
+      src={image.src}
       alt={alt}
+      onError={image.onError}
       onLoad={(event: any) => {
-        const image = event.currentTarget as HTMLImageElement;
-        const badge = image.naturalWidth >= 48
-          && image.naturalHeight > 0
-          && image.naturalHeight <= 28;
-        image.classList.toggle('nana-inline-badge', badge);
+        const element = event.currentTarget as HTMLImageElement;
+        const badge = element.naturalWidth >= 48
+          && element.naturalHeight > 0
+          && element.naturalHeight <= 28;
+        element.classList.toggle('nana-inline-badge', badge);
         onLoad?.(event);
       }}
-      {...props}
     />
   );
 }

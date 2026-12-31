@@ -9,7 +9,7 @@ import {
   FolderIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
-import { pb } from '../../lib/pocketbase';
+import { getUserAvatarUrl } from '../../lib/users';
 import { Avatar } from '../ui';
 import { useAtom } from 'jotai';
 import { chatDockOpenAtom } from '../../state/atoms';
@@ -53,7 +53,7 @@ export function CompactSidebar({
   const chatRoute = location.pathname.startsWith('/chat');
   const chatActive = chatRoute || chatOpen;
 
-  const avatarUrl = user.avatar ? pb.files.getURL(user, user.avatar) : null;
+  const avatarUrl = getUserAvatarUrl(user);
 
   const openView = (item: (typeof viewItems)[number]) => {
     navigate(item.path);

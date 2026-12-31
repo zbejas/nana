@@ -3,6 +3,7 @@ import { ArrowPathIcon } from '@heroicons/react/20/solid';
 import type { BoardColumn } from '../../lib/boards';
 import { listTaskActivity, type TaskActivity as TaskActivityRow } from '../../lib/tasks';
 import { useAuth } from '../../lib/auth';
+import { getUserAvatarUrl } from '../../lib/users';
 import { Avatar, Button, Spinner } from '../ui';
 import { TaskSection } from './TaskSection';
 import { formatRelativeDate } from './dates';
@@ -83,7 +84,7 @@ export function TaskActivity({ taskId, columns, refreshToken }: TaskActivityProp
                   <span className="task-activity__system" aria-hidden="true" />
                 ) : (
                   <Avatar
-                    src={actor.avatar}
+                    src={getUserAvatarUrl({ id: actor.id, avatar: actor.avatar })}
                     name={actor.name}
                     className="h-6 w-6 shrink-0 text-[9px]"
                   />

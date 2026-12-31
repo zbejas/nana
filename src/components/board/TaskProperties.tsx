@@ -8,6 +8,7 @@ import {
 } from '@heroicons/react/20/solid';
 import type { BoardColumn } from '../../lib/boards';
 import type { Task, TaskLabel, TaskPriority, TaskRecurrence } from '../../lib/tasks';
+import { getUserAvatarUrl } from '../../lib/users';
 import { Avatar, cn } from '../ui';
 import {
   AssigneeMenu,
@@ -229,7 +230,7 @@ export function TaskProperties({
         >
           {assignee ? (
             <>
-              <Avatar src={assignee.avatar} name={assignee.name} className="h-5 w-5 text-[9px]" />
+              <Avatar src={getUserAvatarUrl(assignee)} name={assignee.name} className="h-5 w-5 text-[9px]" />
               <span className="min-w-0 truncate text-ink">{assignee.name || 'Unnamed'}</span>
             </>
           ) : (

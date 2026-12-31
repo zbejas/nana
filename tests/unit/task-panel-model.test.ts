@@ -310,6 +310,26 @@ describe('activity copy', () => {
     expect(user.name).toBe('Ada');
     expect(user.isAi).toBe(false);
   });
+
+  test('keeps the expanded actor id and stored avatar filename for URL building', () => {
+    const actor = activityActor(
+      activity({
+        actor_type: 'user',
+        actor: 'user-1',
+        actor_label: 'Ada',
+        expand: {
+          actor: {
+            id: 'user-1',
+            collectionName: 'users',
+            name: 'Ada',
+            avatar: 'avatar_abc.png',
+          },
+        },
+      })
+    );
+    expect(actor.id).toBe('user-1');
+    expect(actor.avatar).toBe('avatar_abc.png');
+  });
 });
 
 describe('label tones', () => {

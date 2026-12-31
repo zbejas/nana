@@ -6,7 +6,7 @@ import {
 } from '@heroicons/react/24/outline';
 import type { PendingChatAttachment } from '../../lib/chat/types';
 import { formatChatFileSize } from '../../lib/chat/attachments';
-import { Spinner, cn } from '../ui';
+import { AttachmentImage, Spinner, cn } from '../ui';
 
 interface ChatAttachmentTrayProps {
   attachments: PendingChatAttachment[];
@@ -27,15 +27,14 @@ function AttachmentIcon({ attachment }: { attachment: PendingChatAttachment }) {
   }, [attachment.file, isImage]);
 
   if (isImage) {
-    return previewUrl ? (
-      <img
+    return (
+      <AttachmentImage
         src={previewUrl}
         alt=""
         className="h-6 w-6 shrink-0 rounded-[4px] border border-line object-cover"
         aria-hidden="true"
+        fallback={<PhotoIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
       />
-    ) : (
-      <PhotoIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
     );
   }
   return <DocumentTextIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />;

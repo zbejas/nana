@@ -7,6 +7,7 @@ export { Card, SectionHeading } from './Card';
 export { Badge, Spinner, EmptyState } from './Feedback';
 export type { BadgeTone } from './Feedback';
 export { Avatar } from './Avatar';
+export { AttachmentImage } from './AttachmentImage';
 export { PageHeader } from './PageHeader';
 export { PageShell } from './PageShell';
 export type { PageWidth } from './PageShell';

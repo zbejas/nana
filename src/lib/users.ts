@@ -251,10 +251,27 @@ export async function searchUsers(query: string): Promise<User[]> {
     }
 }
 
-// Get user avatar URL
-export function getUserAvatarUrl(user: User, thumb?: string): string | null {
-    if (!user.avatar) return null;
-    return pb.files.getURL(user, user.avatar, { thumb });
+export interface AvatarUser {
+    id?: string | null;
+    avatar?: string | null;
+}
+
+/**
+ * Canonical avatar URL for a user-like record. `avatar` on users and expanded
+ * task/share records is a stored filename, not a URL. Users have one system
+ * thumbnail size (100x100); larger thumb requests fall back to the original.
+ */
+export function getUserAvatarUrl(
+    user: AvatarUser | null | undefined,
+    thumb = '100x100'
+): string | null {
+    if (!user?.id || !user.avatar) return null;
+    const url = pb.files.getURL(
+        { id: user.id, collectionName: 'users' },
+        user.avatar,
+        { thumb }
+    );
+    return url || null;
 }
 
 // Request email change for a user (admin only)

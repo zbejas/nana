@@ -10,6 +10,8 @@ import {
 } from '@heroicons/react/20/solid';
 import { firstImageAttachment } from '../../lib/attachments';
 import { getTaskAttachmentUrl, type Task } from '../../lib/tasks';
+import { useAttachmentImage } from '../../lib/useAttachmentImage';
+import { getUserAvatarUrl } from '../../lib/users';
 import {
   formatShortDate,
   formatTaskNumber,
@@ -114,9 +116,9 @@ export function TaskCard({
   const attachments = Array.isArray(task.attachments) ? task.attachments : [];
   const attachmentCount = attachments.length;
   const coverFilename = firstImageAttachment(attachments);
-  const coverUrl = coverFilename
-    ? getTaskAttachmentUrl(task, coverFilename, '800x0')
-    : null;
+  const cover = useAttachmentImage(
+    coverFilename ? getTaskAttachmentUrl(task, coverFilename, '800x0') : null
+  );
   const colorMap = labelColorMap(labels);
   const visibleLabels = display.labels ? task.labels.slice(0, 2) : [];
   const extraLabelCount = display.labels ? Math.max(0, task.labels.length - 2) : 0;
@@ -215,18 +217,19 @@ export function TaskCard({
       onTouchCancel={handleTouchEnd}
       className={cn(
         'board-card',
-        coverUrl && 'board-card--cover',
+        cover.src && 'board-card--cover',
         draggable ? 'cursor-grab' : 'cursor-default',
       )}
     >
-      {coverUrl && (
+      {cover.src && (
         <span className="board-card-cover" aria-hidden="true">
           <img
-            src={coverUrl}
+            src={cover.src}
             alt=""
             loading="lazy"
             decoding="async"
             draggable={false}
+            onError={cover.onError}
           />
         </span>
       )}
@@ -405,7 +408,7 @@ export function TaskCard({
                 className="ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-dashed border-line-strong text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
               >
                 {member ? (
-                  <Avatar src={member.avatar} name={member.name} size="sm" className="h-5 w-5 text-[9px]" />
+                  <Avatar src={getUserAvatarUrl(member)} name={member.name} size="sm" className="h-5 w-5 text-[9px]" />
                 ) : (
                   <PlusIcon className="h-3 w-3" aria-hidden="true" />
                 )}
