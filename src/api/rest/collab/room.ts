@@ -16,6 +16,12 @@ const log = createLogger("CollabRoom");
 
 /** A room with no viewers is kept briefly so a refresh does not lose state. */
 const ROOM_IDLE_MS = 45_000;
+/**
+ * A just-disconnected client may still have an update POST in flight. Keep its
+ * identity briefly (always shorter than ROOM_IDLE_MS) so that late update can
+ * land without restoring presence or counting it as a viewer.
+ */
+const CLIENT_GRACE_MS = 30_000;
 const MAX_BASE64_UPDATE_LENGTH = 8 * 1024 * 1024;
 
 /** Content writes are debounced, but never postponed past this window. */
@@ -214,6 +220,10 @@ export class CollabRoom {
     private readonly doc = new Y.Doc();
     private readonly text: Y.Text;
     private readonly clients = new Map<string, ClientConnection>();
+    private readonly gracedClients = new Map<string, {
+        client: ClientConnection;
+        expiresAt: number;
+    }>();
     private readonly presence = new Map<string, CollabPresence>();
     /** Identifies this in-memory incarnation so clients can reset after a restart. */
     readonly epoch = crypto.randomUUID();
@@ -244,8 +254,9 @@ export class CollabRoom {
         this.doc.on("update", (update: Uint8Array, origin: unknown) => {
             if (typeof origin === "string") {
                 // Client edits are relayed exactly as before and now start the
-                // debounced content write.
-                if (!this.clients.has(origin)) return;
+                // debounced content write. A recently disconnected client keeps
+                // its origin identity during the grace window.
+                if (!this.findKnownClient(origin)) return;
                 this.seq += 1;
                 this.broadcast({
                     type: "update",
@@ -304,8 +315,29 @@ export class CollabRoom {
         }
     }
 
+    private pruneGracedClients(): void {
+        if (this.gracedClients.size === 0) return;
+        const now = Date.now();
+        for (const [clientId, entry] of this.gracedClients) {
+            if (entry.expiresAt <= now) this.gracedClients.delete(clientId);
+        }
+    }
+
+    private findKnownClient(clientId: string): ClientConnection | undefined {
+        const live = this.clients.get(clientId);
+        if (live) return live;
+        const graced = this.gracedClients.get(clientId);
+        if (!graced) return undefined;
+        if (graced.expiresAt <= Date.now()) {
+            this.gracedClients.delete(clientId);
+            return undefined;
+        }
+        return graced.client;
+    }
+
     addClient(identity: CollabIdentity, token = ""): ClientConnection {
         this.clearIdleTimer();
+        this.pruneGracedClients();
         const clientId = crypto.randomUUID();
         const connection: ClientConnection = {
             clientId,
@@ -347,7 +379,16 @@ export class CollabRoom {
     }
 
     removeClient(clientId: string): void {
-        const existed = this.clients.delete(clientId);
+        this.pruneGracedClients();
+        const client = this.clients.get(clientId);
+        if (client) {
+            this.clients.delete(clientId);
+            this.gracedClients.set(clientId, {
+                client,
+                expiresAt: Date.now() + CLIENT_GRACE_MS,
+            });
+        }
+        const existed = Boolean(client);
         const hadPresence = this.presence.delete(clientId);
         if (hadPresence) {
             this.broadcast({ type: "presence-leave", clientId, ...this.envelope() });
@@ -370,7 +411,8 @@ export class CollabRoom {
         update: Uint8Array,
         token?: string,
     ): number | null {
-        const client = this.clients.get(clientId);
+        this.pruneGracedClients();
+        const client = this.findKnownClient(clientId);
         if (!client) return null;
         if (client.userId !== userId) throw new CollabSessionError();
         if (!client.canEdit) throw new CollabPermissionError();
@@ -897,6 +939,7 @@ export class CollabRoom {
         this.disposed = true;
         this.clearFlushTimers();
         this.presence.clear();
+        this.gracedClients.clear();
         rooms.delete(this.documentId);
         this.doc.destroy();
         log.debug("Disposed idle collaboration room", { documentId: this.documentId });

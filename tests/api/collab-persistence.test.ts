@@ -556,6 +556,157 @@ describe("collab room persistence", () => {
         expect(response.status).toBe(403);
     }, 30_000);
 
+    test("accepts a late update after the client stream disconnects within the grace window", async () => {
+        const note = await createNote(owner, {
+            title: `Persist grace ${uniqueSuffix()}`,
+            content: "grace base",
+        });
+        const revision = initialRevision(note);
+        const late = await PersistenceClient.open(note.id, owner.token);
+        const observer = await PersistenceClient.open(note.id, owner.token);
+        clients.push(observer);
+
+        const doc = docFromSync(late.sync);
+        const text = doc.getText("content");
+        const relative = Y.createRelativePositionFromTypeIndex(text, Math.min(1, text.length));
+        const presenceResponse = await bunRequest(
+            `/api/v1/collab/documents/${encodeURIComponent(note.id)}/presence`,
+            {
+                method: "POST",
+                headers: jsonHeaders(owner.token),
+                body: JSON.stringify({
+                    clientId: late.clientId,
+                    presence: {
+                        anchor: relative,
+                        head: relative,
+                        focused: true,
+                    },
+                }),
+            },
+        );
+        await expectStatus(presenceResponse, 204, "publish late client presence");
+        await observer.waitForEvent(
+            (event) => event.type === "presence" && event.clientId === late.clientId,
+        );
+
+        late.close();
+        await observer.waitForEvent(
+            (event) => event.type === "presence-leave" && event.clientId === late.clientId,
+        );
+
+        const { update, expected } = editUpdate(doc, (value) => {
+            value.insert(value.length, " after disconnect");
+        });
+
+        const wrongUser = await bunRequest(
+            `/api/v1/collab/documents/${encodeURIComponent(note.id)}/update`,
+            {
+                method: "POST",
+                headers: jsonHeaders(editor.token),
+                body: JSON.stringify({ clientId: late.clientId, update }),
+            },
+        );
+        await expectStatus(wrongUser, 409, "wrong-user late update");
+
+        await publish(note.id, owner.token, late.clientId, update);
+        const relayed = await observer.waitForEvent(
+            (event) => event.type === "update" && event.clientId === late.clientId,
+        );
+        expect(relayed.update).toBe(update);
+
+        const persisted = await waitForPersisted(
+            note.id,
+            owner.token,
+            (record) => String(record.content) === expected,
+        );
+        expect(String(persisted.content)).toBe(expected);
+        expect(Number(persisted.revision)).toBe(revision + 1);
+    }, 30_000);
+
+    test("flushes room content after a metadata revision bump and commits the latest version", async () => {
+        const note = await createNote(owner, {
+            title: `Persist version ${uniqueSuffix()}`,
+            content: "version base",
+        });
+        const revision = initialRevision(note);
+        const client = await PersistenceClient.open(note.id, owner.token);
+        clients.push(client);
+
+        const metadataResponse = await bunRequest(
+            `/api/v1/records/documents/${encodeURIComponent(note.id)}`,
+            {
+                method: "PATCH",
+                headers: jsonHeaders(owner.token),
+                body: JSON.stringify({
+                    title: `Persist version renamed ${uniqueSuffix()}`,
+                    revision,
+                }),
+            },
+        );
+        await expectStatus(metadataResponse, 200, "metadata save before version");
+        const savedMetadata = await readJson<DocumentRecord>(
+            metadataResponse,
+            "metadata save before version",
+        );
+        expect(Number(savedMetadata.revision)).toBe(revision + 1);
+
+        const doc = docFromSync(client.sync);
+        const { update, expected } = editUpdate(doc, (text) => {
+            text.insert(text.length, " before version");
+        });
+        await publish(note.id, owner.token, client.clientId, update);
+
+        const flushResponse = await bunRequest(
+            `/api/v1/collab/documents/${encodeURIComponent(note.id)}/flush`,
+            {
+                method: "POST",
+                headers: authHeaders(owner.token),
+            },
+        );
+        await expectStatus(flushResponse, 200, "flush live content before version");
+        const flushed = await readJson<{
+            content: string;
+            revision: number;
+            durableSeq: number;
+            persistence: string;
+        }>(flushResponse, "flush live content before version");
+        expect(flushed.persistence).toBe("clean");
+        expect(flushed.content).toBe(expected);
+        expect(flushed.revision).toBe(revision + 2);
+
+        const latestRevision = Math.max(
+            Number(savedMetadata.revision),
+            flushed.revision,
+        );
+        expect(latestRevision).toBe(flushed.revision);
+        const versionResponse = await bunRequest(
+            `/api/v1/documents/${encodeURIComponent(note.id)}/versions`,
+            {
+                method: "POST",
+                headers: jsonHeaders(owner.token),
+                body: JSON.stringify({ expectedRevision: latestRevision }),
+            },
+        );
+        await expectStatus(versionResponse, 200, "save version after live flush");
+        const versionBody = await readJson<{ created: boolean; version: { id: string } }>(
+            versionResponse,
+            "save version after live flush",
+        );
+        expect(versionBody.created).toBe(true);
+
+        const detailResponse = await bunRequest(
+            `/api/v1/documents/${encodeURIComponent(note.id)}/versions/${versionBody.version.id}`,
+            { headers: authHeaders(owner.token) },
+        );
+        await expectStatus(detailResponse, 200, "read saved version after live flush");
+        const detail = await readJson<{ content: string; metadata: { title: string } }>(
+            detailResponse,
+            "read saved version after live flush",
+        );
+        expect(detail.content).toBe(expected);
+        expect(detail.metadata.title).toBe(savedMetadata.title);
+    }, 30_000);
+
     test("persists through an edit grantee's own session token", async () => {
         const note = await createNote(owner, {
             title: `Persist grantee ${uniqueSuffix()}`,

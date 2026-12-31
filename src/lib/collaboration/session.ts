@@ -29,6 +29,12 @@ export const COLLAB_REMOTE_ORIGIN = "nana-collab-remote";
 export const COLLAB_RESET_ORIGIN = "nana-collab-reset";
 const UPDATE_FLUSH_MS = 70;
 const UPDATE_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000] as const;
+const UPDATE_REQUEST_TIMEOUT_MS = 8_000;
+const LOCAL_UPDATE_FLUSH_TIMEOUT_MS = 5_000;
+const DESTROY_DRAIN_TIMEOUT_MS = 2_000;
+// Browsers cap keepalive request bodies at 64 KiB; keep the encoded JSON body
+// safely under that limit after base64 expansion and framing.
+const KEEPALIVE_MAX_BODY_BYTES = 60 * 1024;
 const PRESENCE_FLUSH_MS = 120;
 const PRESENCE_DEFER_MS = 40;
 const PRESENCE_TIMEOUT_MS = 8_000;
@@ -225,8 +231,19 @@ export class CollabSession {
     private presenceTimer: ReturnType<typeof setTimeout> | null = null;
     private presenceInflight = false;
     private presencePending = false;
+    private presenceAbortController: AbortController | null = null;
+    private presenceTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
     private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     private queuedUpdates: Uint8Array[] = [];
+    private inflightFlushTasks = new Set<Promise<boolean>>();
+    private activeUpdateRequests = new Set<{
+        controller: AbortController;
+        timer: ReturnType<typeof setTimeout>;
+    }>();
+    private updateFailure: string | null = null;
+    private teardownPromise: Promise<void> | null = null;
+    private disposed = false;
+    private unloading = false;
     private presence: CollabPresenceWire[] = [];
     private lastSelection: CollabSelection | null = null;
     private lastFocusedPane: "source" | "wysiwyg" | undefined;
@@ -523,12 +540,16 @@ export class CollabSession {
         };
     }
 
-    destroy(): void {
-        if (this.destroyed) return;
+    /**
+     * Stop accepting local edits and detach window listeners immediately, then
+     * drain queued and in-flight updates through a bounded graceful close
+     * before aborting SSE and destroying the Y.Doc. The returned promise always
+     * resolves after the final cleanup, even when the drain times out.
+     */
+    destroy(): Promise<void> {
+        if (this.teardownPromise) return this.teardownPromise;
         this.destroyed = true;
         this.doc.off("update", this.handleUpdate);
-        this.abortController?.abort();
-        this.abortController = null;
         for (const timer of [this.reconnectTimer, this.updateTimer, this.presenceTimer]) {
             if (timer) clearTimeout(timer);
         }
@@ -541,9 +562,62 @@ export class CollabSession {
         this.updateTimer = null;
         this.presenceTimer = null;
         this.heartbeatTimer = null;
+        this.teardownPromise = this.gracefulClose();
+        return this.teardownPromise;
+    }
+
+    private async gracefulClose(): Promise<void> {
+        try {
+            if (this.canEdit && this.clientId && this.queuedUpdates.length > 0) {
+                void this.flushUpdates({
+                    closing: true,
+                    keepalive: this.unloading,
+                });
+            }
+            const tasks = [...this.inflightFlushTasks];
+            if (tasks.length === 0) return;
+            const completed = await this.waitForTasks(tasks, DESTROY_DRAIN_TIMEOUT_MS);
+            if (completed === null) {
+                logger.debug("Live update drain timed out during teardown", {
+                    documentId: this.options.documentId,
+                });
+            }
+        } finally {
+            this.finalizeDestroy();
+        }
+    }
+
+    private finalizeDestroy(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.abortController?.abort();
+        this.abortController = null;
+        for (const timer of [this.reconnectTimer, this.updateTimer, this.presenceTimer]) {
+            if (timer) clearTimeout(timer);
+        }
+        if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+        this.reconnectTimer = null;
+        this.updateTimer = null;
+        this.presenceTimer = null;
+        this.heartbeatTimer = null;
+        this.presenceAbortController?.abort();
+        this.presenceAbortController = null;
+        if (this.presenceTimeoutTimer) {
+            clearTimeout(this.presenceTimeoutTimer);
+            this.presenceTimeoutTimer = null;
+        }
+        this.presenceInflight = false;
+        this.presencePending = false;
+        for (const request of this.activeUpdateRequests) {
+            clearTimeout(request.timer);
+            request.controller.abort();
+        }
+        this.activeUpdateRequests.clear();
         this.queuedUpdates = [];
         this.inflightUpdates = 0;
+        this.inflightFlushTasks.clear();
         this.pendingAck = null;
+        this.doc.off("update", this.handleUpdate);
         this.doc.destroy();
     }
 
@@ -563,14 +637,25 @@ export class CollabSession {
             this.hiddenAt = Date.now();
             return;
         }
+        this.unloading = false;
         this.resumeAfterHidden();
     };
 
     private handlePageHide = (): void => {
         this.hiddenAt = Date.now();
+        this.unloading = true;
+        if (this.destroyed) return;
+        if (this.updateTimer) {
+            clearTimeout(this.updateTimer);
+            this.updateTimer = null;
+        }
+        if (this.canEdit && this.clientId && this.queuedUpdates.length > 0) {
+            void this.flushUpdates({ keepalive: true });
+        }
     };
 
     private handlePageShow = (): void => {
+        this.unloading = false;
         this.resumeAfterHidden();
     };
 
@@ -642,69 +727,30 @@ export class CollabSession {
         }, delay);
     }
 
-    private async flushUpdates(): Promise<void> {
-        if (this.destroyed || !this.clientId || this.queuedUpdates.length === 0) return;
+    private flushUpdates(options: { closing?: boolean; keepalive?: boolean } = {}): Promise<boolean> {
+        if ((this.destroyed && !options.closing) || !this.clientId) {
+            return Promise.resolve(false);
+        }
+        if (this.queuedUpdates.length === 0) return Promise.resolve(true);
+
         const merged = Y.mergeUpdates(this.queuedUpdates);
         this.queuedUpdates = [];
         this.inflightUpdates += 1;
-        try {
-            const response = await fetch(
-                `/api/v1/collab/documents/${encodeURIComponent(this.options.documentId)}/update`,
-                {
-                    method: "POST",
-                    headers: {
-                        Authorization: this.options.getToken(),
-                        "Content-Type": "application/json",
-                        Accept: "application/json",
-                    },
-                    body: JSON.stringify({
-                        clientId: this.clientId,
-                        update: bytesToBase64(merged),
-                    }),
-                },
-            );
-            if (response.status === 409) {
-                this.pendingAck = null;
-                this.disconnectForRetry();
-                return;
-            }
-            if (!response.ok) {
-                // Keep the work locally; the finally block re-arms a bounded
-                // retry now that this request is no longer in flight.
-                this.pendingAck = null;
-                this.queuedUpdates.unshift(merged);
-                if (response.status === 400 || response.status === 403) {
-                    // Permanent client/permission rejection: keep the local
-                    // work for the next edit or reconnect, but do not loop on
-                    // the same rejected payload.
-                    this.updateRetryTerminal = true;
-                    logger.debug("Live update rejected without retry", {
-                        documentId: this.options.documentId,
-                        status: response.status,
-                    });
-                }
-                return;
-            }
-            this.updateRetryAttempt = 0;
-            this.updateRetryTerminal = false;
-            try {
-                const payload = (await response.json()) as unknown;
-                const seq = isRecord(payload) ? finiteNumber(payload.seq) : null;
-                if (seq !== null && seq >= 0) {
-                    this.lastLocalSeq = Math.max(this.lastLocalSeq, seq);
-                }
-            } catch {
-                // Older rooms return no sequence; the ack itself is sufficient.
-            }
-        } catch {
-            this.pendingAck = null;
-            this.queuedUpdates.unshift(merged);
-            this.disconnectForRetry();
-        } finally {
+        const body = JSON.stringify({
+            clientId: this.clientId,
+            update: bytesToBase64(merged),
+        });
+        const keepalive = options.keepalive === true
+            && new TextEncoder().encode(body).byteLength <= KEEPALIVE_MAX_BODY_BYTES;
+        let task: Promise<boolean>;
+        task = this.sendUpdate(merged, body, keepalive).finally(() => {
             this.inflightUpdates = Math.max(0, this.inflightUpdates - 1);
+            this.inflightFlushTasks.delete(task);
+            if (this.disposed) return;
             this.settlePendingAck();
             if (
-                this.queuedUpdates.length > 0
+                !this.destroyed
+                && this.queuedUpdates.length > 0
                 && this.inflightUpdates === 0
                 && this.status === "connected"
             ) {
@@ -721,7 +767,157 @@ export class CollabSession {
                 // presence position can resolve safely on the peer.
                 this.schedulePresenceFlush(0);
             }
+        });
+        this.inflightFlushTasks.add(task);
+        return task;
+    }
+
+    private async sendUpdate(
+        merged: Uint8Array,
+        body: string,
+        keepalive: boolean,
+    ): Promise<boolean> {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), UPDATE_REQUEST_TIMEOUT_MS);
+        const request = { controller, timer };
+        this.activeUpdateRequests.add(request);
+        try {
+            const response = await fetch(
+                `/api/v1/collab/documents/${encodeURIComponent(this.options.documentId)}/update`,
+                {
+                    method: "POST",
+                    headers: {
+                        Authorization: this.options.getToken(),
+                        "Content-Type": "application/json",
+                        Accept: "application/json",
+                    },
+                    body,
+                    keepalive,
+                    signal: controller.signal,
+                },
+            );
+            if (this.disposed) return false;
+            if (response.status === 409) {
+                this.pendingAck = null;
+                this.updateFailure = "Reconnect to the live session to save your changes.";
+                if (this.destroyed) {
+                    this.clientId = "";
+                } else {
+                    this.disconnectForRetry();
+                }
+                return false;
+            }
+            if (!response.ok) {
+                // Keep the work locally; the finally block re-arms a bounded
+                // retry now that this request is no longer in flight.
+                this.pendingAck = null;
+                this.queuedUpdates.unshift(merged);
+                const permanent = response.status === 400 || response.status === 403;
+                this.updateFailure = permanent
+                    ? "The live session rejected this change."
+                    : "The live session could not save changes.";
+                if (permanent) {
+                    // Permanent client/permission rejection: keep the local
+                    // work for the next edit or reconnect, but do not loop on
+                    // the same rejected payload.
+                    this.updateRetryTerminal = true;
+                    logger.debug("Live update rejected without retry", {
+                        documentId: this.options.documentId,
+                        status: response.status,
+                    });
+                }
+                return false;
+            }
+            this.updateRetryAttempt = 0;
+            this.updateRetryTerminal = false;
+            this.updateFailure = null;
+            try {
+                const payload = (await response.json()) as unknown;
+                const seq = isRecord(payload) ? finiteNumber(payload.seq) : null;
+                if (seq !== null && seq >= 0 && !this.disposed) {
+                    this.lastLocalSeq = Math.max(this.lastLocalSeq, seq);
+                }
+            } catch {
+                // Older rooms return no sequence; the ack itself is sufficient.
+            }
+            return true;
+        } catch {
+            if (!this.disposed) {
+                this.pendingAck = null;
+                this.queuedUpdates.unshift(merged);
+                this.updateFailure = "The live session is offline.";
+                if (!this.destroyed) this.disconnectForRetry();
+            }
+            return false;
+        } finally {
+            clearTimeout(timer);
+            this.activeUpdateRequests.delete(request);
         }
+    }
+
+    /**
+     * Force queued local updates to the room and wait for every local update
+     * POST (including work already in flight) to settle within a bound. Throws
+     * a clear error when the session is offline, rejected, or times out.
+     */
+    async flushLocalUpdates(timeoutMs = LOCAL_UPDATE_FLUSH_TIMEOUT_MS): Promise<void> {
+        if (this.destroyed) {
+            throw new Error("The live session is closed.");
+        }
+        const boundedTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0
+            ? timeoutMs
+            : LOCAL_UPDATE_FLUSH_TIMEOUT_MS;
+        const deadline = Date.now() + boundedTimeout;
+        while (this.queuedUpdates.length > 0 || this.inflightUpdates > 0) {
+            if (!this.canEdit) {
+                throw new Error("You can view this note but not edit it.");
+            }
+            if (!this.clientId || this.status !== "connected") {
+                throw new Error("Reconnect to the live session to save your changes.");
+            }
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) {
+                throw new Error("Saving live changes timed out. Try again.");
+            }
+            if (this.updateTimer) {
+                clearTimeout(this.updateTimer);
+                this.updateTimer = null;
+            }
+            if (this.queuedUpdates.length > 0) {
+                void this.flushUpdates();
+            }
+            const tasks = [...this.inflightFlushTasks];
+            if (tasks.length === 0) {
+                throw new Error(this.updateFailure ?? "The live session could not save changes.");
+            }
+            const results = await this.waitForTasks(tasks, remaining);
+            if (results === null) {
+                throw new Error("Saving live changes timed out. Try again.");
+            }
+            if (results.some((ok) => !ok)) {
+                throw new Error(this.updateFailure ?? "The live session could not save changes.");
+            }
+        }
+    }
+
+    private waitForTasks(
+        tasks: readonly Promise<boolean>[],
+        timeoutMs: number,
+    ): Promise<boolean[] | null> {
+        return new Promise((resolve) => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                resolve(null);
+            }, Math.max(0, timeoutMs));
+            void Promise.all(tasks.map((task) => task.catch(() => false))).then((results) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(results);
+            });
+        });
     }
 
     private markLocalDirty(): void {
@@ -743,7 +939,7 @@ export class CollabSession {
             return;
         }
         this.persistenceState = next;
-        this.options.onPersistence?.({ ...next });
+        if (!this.destroyed) this.options.onPersistence?.({ ...next });
     }
 
     private persistenceContext(): CollabPersistenceContext {
@@ -829,7 +1025,9 @@ export class CollabSession {
         this.presenceInflight = true;
         this.presencePending = false;
         const controller = new AbortController();
+        this.presenceAbortController = controller;
         const timeout = setTimeout(() => controller.abort(), PRESENCE_TIMEOUT_MS);
+        this.presenceTimeoutTimer = timeout;
         try {
             await fetch(
                 `/api/v1/collab/documents/${encodeURIComponent(this.options.documentId)}/presence`,
@@ -855,6 +1053,8 @@ export class CollabSession {
             // Presence is best-effort and must never interrupt typing.
         } finally {
             clearTimeout(timeout);
+            if (this.presenceTimeoutTimer === timeout) this.presenceTimeoutTimer = null;
+            if (this.presenceAbortController === controller) this.presenceAbortController = null;
             this.presenceInflight = false;
             if (this.presencePending && !this.destroyed) {
                 this.presencePending = false;
@@ -929,7 +1129,7 @@ export class CollabSession {
 
         while (!this.destroyed) {
             const { value, done } = await reader.read();
-            if (done) break;
+            if (done || this.destroyed) break;
             buffer += decoder.decode(value, { stream: true });
 
             let boundary = buffer.indexOf("\n\n");

@@ -9,6 +9,20 @@ import { getDefaultHomepageRoute, getLastNonDocumentRoute } from '../../lib/sett
 import type { Document } from '../../lib/documents/types';
 import type { CollabFlushResult } from '../../lib/collaboration/protocol';
 
+function finiteRevision(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function latestRevision(...values: unknown[]): number | null {
+    let latest: number | null = null;
+    for (const value of values) {
+        const revision = finiteRevision(value);
+        if (revision === null) continue;
+        latest = latest === null ? revision : Math.max(latest, revision);
+    }
+    return latest;
+}
+
 interface UseDocumentActionsOptions {
     urlDocumentId: string | undefined;
     document: Document | null;
@@ -21,7 +35,10 @@ interface UseDocumentActionsOptions {
     creationSessionId: number;
     isReadOnly: boolean;
     isSavingRef: React.MutableRefObject<boolean>;
-    onSave: (document: Document, options?: { creationSessionId?: number }) => void;
+    onSave: (
+        document: Document,
+        options?: { creationSessionId?: number; preserveContent?: boolean },
+    ) => void;
     onApplyMergedContent?: (content: string) => void;
     /** Flush the live room before a save/version snapshot. Null when offline. */
     onFlushContent?: () => Promise<CollabFlushResult | null>;
@@ -91,6 +108,7 @@ export function useDocumentActions({
             const sessionAtStart = creationSessionIdRef.current;
             const saveTitle = title.trim() || 'Untitled';
             let savedDocument: Document;
+            let preserveContent = false;
 
             // Check if we're creating a new document or updating existing
             if (urlDocumentId !== 'new' && document?.id) {
@@ -108,11 +126,18 @@ export function useDocumentActions({
                 // write its pending body now so the saved record, the room,
                 // and the version snapshot agree before the UI reports success.
                 try {
-                    const flushed = await onFlushContent?.();
+                    const flushed = (await onFlushContent?.()) ?? null;
                     if (flushed) {
-                        savedDocument = { ...savedDocument, revision: flushed.revision };
+                        preserveContent = true;
+                        const revision = latestRevision(savedDocument.revision, flushed.revision);
+                        if (revision !== null) {
+                            savedDocument = { ...savedDocument, revision };
+                        }
                     }
                 } catch (flushError) {
+                    // A metadata-only save returned the room's last persisted
+                    // body; do not let the atom adopt it over live content.
+                    preserveContent = true;
                     logger.warn('Live content flush failed after save', {
                         error: flushError instanceof Error ? flushError.message : String(flushError),
                     });
@@ -142,7 +167,10 @@ export function useDocumentActions({
             }
 
             // Update the global state with saved document
-            onSave(savedDocument, { creationSessionId: sessionAtStart });
+            onSave(savedDocument, {
+                creationSessionId: sessionAtStart,
+                ...(preserveContent ? { preserveContent: true } : {}),
+            });
 
             // If we just created a new document (from /document/new), navigate to its URL
             if (urlDocumentId === 'new') {
@@ -208,19 +236,24 @@ export function useDocumentActions({
                 removeAttachments: removedAttachments,
                 onMergedContent: onApplyMergedContent,
             });
-            // The room owns the body. Flush it before the server commits a
-            // version; otherwise a debounce window can snapshot the previous
-            // keystroke even though the editor shows the new text.
-            const flushed = await onFlushContent?.();
-            const savedDocument = flushed
-                ? { ...saved.document, revision: flushed.revision }
+            // The room owns the body. Drain the client queue and flush the
+            // room before the server commits a version; otherwise a debounce
+            // window can snapshot the previous keystroke even though the
+            // editor shows the new text.
+            const flushed = (await onFlushContent?.()) ?? null;
+            const revision = latestRevision(saved.document.revision, flushed?.revision)
+                ?? finiteRevision(document.revision);
+            const savedDocument = flushed && revision !== null
+                ? { ...saved.document, revision }
                 : saved.document;
 
             // Update global state with the save even if the version commit fails.
-            onSave(savedDocument, { creationSessionId: creationSessionIdRef.current });
+            onSave(savedDocument, {
+                creationSessionId: creationSessionIdRef.current,
+                ...(flushed ? { preserveContent: true } : {}),
+            });
 
-            const revision = flushed?.revision ?? savedDocument.revision ?? document.revision;
-            if (typeof revision !== 'number') {
+            if (revision === null) {
                 throw new Error('Reload the note before saving a version.');
             }
 

@@ -43,8 +43,10 @@ export interface DocumentCollaboration {
     /** Fold an editor-originated Markdown value into Yjs synchronously. */
     applyLocalContent: (content: string) => void;
     /**
-     * Write the room's pending body before a version/restore snapshot. Null
-     * means there is no live room for this note (new note, trash, or offline).
+     * Drain this client's queued Yjs updates, then write the room's pending
+     * body before a version/restore snapshot. Null means there is no connected
+     * live room for this note (new note, trash, or offline), so callers use the
+     * full-save path instead of trusting a stale room snapshot.
      */
     flushContent: () => Promise<CollabFlushResult | null>;
 }
@@ -291,6 +293,8 @@ export function useDocumentCollaboration({
     const flushContent = useCallback(async (): Promise<CollabFlushResult | null> => {
         const current = sessionRef.current;
         if (!current || !enabled || current.documentId !== documentId) return null;
+        if (current.currentStatus !== "connected") return null;
+        await current.flushLocalUpdates();
         return flushCollabDocument(current.documentId);
     }, [documentId, enabled]);
 

@@ -291,6 +291,9 @@ Rules:
 | Shared-note bound-note tools and view/edit scope | `tests/api/chat-write-tools.test.ts` |
 | Shared-note group rules and unique note conversation | `tests/api/chat-group.test.ts` |
 | Live-room read flush, bounded flush signal, merge, metadata adoption, hard-error stop | `tests/api/collab-persistence.test.ts` + `tests/api/collaboration.test.ts` |
+| Late update after SSE disconnect grace, metadata revision plus room content flush before version commit | `tests/api/collab-persistence.test.ts` |
+| Session teardown drain of queued and in-flight updates, explicit local update flush, offline flush failure | `tests/unit/collab-session.test.ts` |
+| Leave-draft full save fallback while the room is connecting or offline, with no connected-room duplicate | `tests/unit/autosave-timing.test.ts` |
 | Bounded tool-error persistence and flattening | `tests/api/chat.test.ts` + `tests/unit/chat-tool-errors.test.ts` |
 | Chunked/named chat SSE encoding | `tests/unit/chat-stream.test.ts` |
 | Tab-resume reconnect threshold and no reload | No dedicated file yet; add to `tests/unit/collab-session.test.ts` |
@@ -363,7 +366,7 @@ Shared-note chat has a dedicated integration file, `tests/api/chat-group.test.ts
 
 `tests/api/chat-write-tools.test.ts` adds the registry and scope assertions: strict `view` registers only `read_note`; strict `edit` registers `read_note` plus the three note write tools and no workspace tools; a grantee can read/edit the bound note, while a view scope or a different note id returns `not_found`. `tests/api/chat.test.ts` verifies bounded tool-error persistence, and `tests/unit/chat-tool-errors.test.ts` covers flattening and the 200-character bound.
 
-`tests/api/collab-persistence.test.ts` covers the room merge, metadata-only revision adoption, hard persistence error, explicit flush, and the `read_note` pre-read flush. The flush path now accepts a caller abort signal, combined with each room request timeout; the integration file still covers the no-signal scheduled and explicit paths. These gaps remain on this branch:
+`tests/api/collab-persistence.test.ts` covers the room merge, metadata-only revision adoption, hard persistence error, explicit flush, the `read_note` pre-read flush, a late update accepted after its SSE stream disconnects within the grace window, and a version snapshot committed after a metadata revision bump and room content flush using the latest revision. `tests/unit/collab-session.test.ts` covers teardown draining queued and in-flight updates before SSE abort, explicit `flushLocalUpdates()` waiting for queued and in-flight POSTs, and a clear offline flush failure. `tests/unit/autosave-timing.test.ts` covers the unmount fallback that hands a client-owned draft to the full merge save and skips a connected room. The flush path now accepts a caller abort signal, combined with each room request timeout; the integration file still covers the no-signal scheduled and explicit paths. These gaps remain on this branch:
 
 | Gap | Intended assertion |
 | --- | --- |

@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
   hasPendingMetadataChanges,
+  leaveDraftSaveInput,
   MAX_AUTO_SAVE_WAIT_MS,
   nextAutoSaveDelay,
+  persistLeaveDraft,
   resolveEditorSaveStatus,
 } from '../../src/components/editor/useAutoSave';
 import type { Document } from '../../src/lib/documents/types';
@@ -141,5 +143,75 @@ describe('hasPendingMetadataChanges', () => {
       newAttachments: [],
       removedAttachments: [],
     })).toBe(false);
+  });
+});
+
+
+describe('leave-draft fallback', () => {
+  const document = {
+    id: 'doc-leave',
+    title: 'Saved title',
+    content: 'saved body',
+    tags: ['one'],
+    revision: 4,
+  } as Document;
+
+  const leaveState = {
+    urlDocumentId: document.id,
+    document,
+    title: 'Updated title',
+    content: 'updated body',
+    tags: ['one', 'two'],
+    newAttachments: [],
+    removedAttachments: [],
+    isReadOnly: false,
+    contentPersistence: 'client' as const,
+    hasUnsavedChanges: true,
+  };
+
+  test('hands a client-owned unsaved draft to the full merge save on leave', () => {
+    expect(leaveDraftSaveInput(leaveState)).toEqual({
+      base: document,
+      title: 'Updated title',
+      content: 'updated body',
+      tags: ['one', 'two'],
+      attachments: [],
+      removeAttachments: [],
+    });
+  });
+
+  test('does not duplicate the connected room write path', () => {
+    expect(leaveDraftSaveInput({
+      ...leaveState,
+      contentPersistence: 'room',
+    })).toBeNull();
+  });
+
+  test('skips clean, read-only, mismatched, and new-document states', () => {
+    expect(leaveDraftSaveInput({ ...leaveState, hasUnsavedChanges: false })).toBeNull();
+    expect(leaveDraftSaveInput({ ...leaveState, isReadOnly: true })).toBeNull();
+    expect(leaveDraftSaveInput({ ...leaveState, urlDocumentId: 'other' })).toBeNull();
+    expect(leaveDraftSaveInput({ ...leaveState, urlDocumentId: 'new' })).toBeNull();
+    expect(leaveDraftSaveInput({ ...leaveState, document: null })).toBeNull();
+  });
+
+  test('persists once when the room is connecting and skips connected rooms', async () => {
+    const saves: unknown[] = [];
+    const saved = await persistLeaveDraft(leaveState, async (input) => {
+      saves.push(input);
+      return { document, content: input.content };
+    });
+    expect(saved).toBe(true);
+    expect(saves).toHaveLength(1);
+
+    const skipped = await persistLeaveDraft(
+      { ...leaveState, contentPersistence: 'room' },
+      async (input) => {
+        saves.push(input);
+        return { document, content: input.content };
+      },
+    );
+    expect(skipped).toBe(false);
+    expect(saves).toHaveLength(1);
   });
 });
