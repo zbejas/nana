@@ -43,6 +43,16 @@
   background: var(--surface);
 }
 
+.task-attachment__image-fallback {
+  display: flex;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  color: var(--ink-muted);
+}
+
 .task-attachment__caption {
   display: block;
   overflow: hidden;

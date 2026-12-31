@@ -22,6 +22,17 @@ import { Transform } from '@milkdown/kit/prose/transform';
 import { Decoration, DecorationSet, type EditorView } from '@milkdown/kit/prose/view';
 import { prism } from '@milkdown/plugin-prism';
 import { rewriteLegacyFileUrl } from '../../../lib/legacy-urls';
+import {
+  isProtectedAttachmentUrl,
+  normalizeImageSource,
+  shouldRetryProtectedImage,
+} from '../../../lib/attachment-images';
+import {
+  applyAttachmentFileToken,
+  ensureAttachmentFileToken,
+  getAttachmentUrlWithFreshToken,
+  getCachedAttachmentFileToken,
+} from '../../../lib/documents/attachments';
 import type { AiTextChange } from './aiDiff';
 import {
   AI_DIFF_CLEAR_MS,
@@ -78,6 +89,9 @@ export interface CreateMilkdownEditorOptions {
 /** Render legacy `/pb/api/files/...` image URLs through the `/api/v1` route. */
 const legacyImageView = $view(imageSchema.node, () => (node) => {
   const image = document.createElement('img');
+  let currentBase: string | null | undefined;
+  let generation = 0;
+  let retried = false;
 
   const markBadge = () => {
     // Badges are small, wide images (usually inside a link). Card borders and
@@ -88,16 +102,92 @@ const legacyImageView = $view(imageSchema.node, () => (node) => {
     image.classList.toggle('nana-inline-badge', badge);
   };
 
-  image.addEventListener('load', markBadge);
-  image.addEventListener('error', () => image.classList.remove('nana-inline-badge'));
+  const hideUnavailable = () => {
+    image.classList.remove('nana-inline-badge');
+    image.classList.add('nana-image-unavailable');
+    image.removeAttribute('src');
+  };
+
+  const showBase = (base: string, token?: string) => {
+    image.classList.remove('nana-image-unavailable');
+    image.src = token ? applyAttachmentFileToken(base, token) : base;
+    if (image.complete) markBadge();
+  };
+
+  image.addEventListener('load', () => {
+    image.classList.remove('nana-image-unavailable');
+    markBadge();
+  });
+
+  image.addEventListener('error', () => {
+    const base = currentBase;
+    if (!base) {
+      hideUnavailable();
+      return;
+    }
+    if (shouldRetryProtectedImage(base, retried ? 1 : 0)) {
+      retried = true;
+      const retryGeneration = generation;
+      image.classList.add('nana-image-unavailable');
+      image.classList.remove('nana-inline-badge');
+      image.removeAttribute('src');
+      void getAttachmentUrlWithFreshToken(base)
+        .then((freshUrl) => {
+          if (retryGeneration !== generation) return;
+          image.classList.remove('nana-image-unavailable');
+          image.src = freshUrl;
+          if (image.complete) markBadge();
+        })
+        .catch(() => {
+          if (retryGeneration !== generation) return;
+          hideUnavailable();
+        });
+      return;
+    }
+    hideUnavailable();
+  });
 
   const apply = (value: typeof node) => {
-    image.src = rewriteLegacyFileUrl(value.attrs.src as string) ?? '';
     image.alt = (value.attrs.alt as string) ?? '';
-    image.classList.remove('nana-inline-badge');
     if (value.attrs.title) image.title = value.attrs.title as string;
     else image.removeAttribute('title');
-    if (image.complete) markBadge();
+
+    const nextBase = normalizeImageSource(value.attrs.src as string);
+    if (nextBase === currentBase) return;
+    currentBase = nextBase;
+    generation += 1;
+    retried = false;
+    image.classList.remove('nana-inline-badge');
+
+    if (!nextBase) {
+      hideUnavailable();
+      return;
+    }
+
+    if (!isProtectedAttachmentUrl(nextBase)) {
+      showBase(nextBase);
+      return;
+    }
+
+    const cached = getCachedAttachmentFileToken();
+    if (cached) {
+      showBase(nextBase, cached);
+      return;
+    }
+
+    // Wait for a valid file token instead of requesting a tokenless URL.
+    image.removeAttribute('src');
+    image.classList.add('nana-image-unavailable');
+    const loadGeneration = generation;
+    void ensureAttachmentFileToken()
+      .then((token) => {
+        if (loadGeneration !== generation || !currentBase) return;
+        showBase(currentBase, token);
+      })
+      .catch(() => {
+        if (loadGeneration !== generation) return;
+        hideUnavailable();
+      });
   };
 
   apply(node);
@@ -107,6 +197,9 @@ const legacyImageView = $view(imageSchema.node, () => (node) => {
       if (updated.type !== node.type) return false;
       apply(updated);
       return true;
+    },
+    destroy() {
+      generation += 1;
     },
   };
 });

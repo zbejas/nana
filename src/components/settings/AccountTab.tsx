@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { RecordModel } from '../../lib/record-model';
 import { CameraIcon, KeyIcon, PencilSquareIcon } from '@heroicons/react/24/outline';
 import { pb } from '../../lib/pocketbase';
+import { getUserAvatarUrl } from '../../lib/users';
 import { useToasts } from '../../state/hooks';
 import { Avatar, Badge, Button, Card, Field, Input, SectionHeading } from '../ui';
 
@@ -29,7 +30,7 @@ export function AccountTab({ user }: AccountTabProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
 
-  const avatarUrl = user.avatar ? pb.files.getURL(user, user.avatar, { thumb: '240x240' }) : null;
+  const avatarUrl = getUserAvatarUrl(user);
   const displayName = user.name || 'Your account';
   const isAdmin = Boolean(user.admin);
 

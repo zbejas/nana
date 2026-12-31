@@ -5,6 +5,7 @@ import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import { XMarkIcon, PlusIcon, MinusIcon, ArrowsPointingOutIcon } from '@heroicons/react/24/outline';
 import { isPdfFile, isImageFile, isTextFile } from '../../lib/documents';
+import { useAttachmentImage } from '../../lib/useAttachmentImage';
 
 pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
 
@@ -100,6 +101,50 @@ function PdfContent({ url }: { url: string }) {
         </div>
       </div>
     </div>
+  );
+}
+
+function ViewerImage({
+  url,
+  filename,
+  zoom,
+  position,
+}: {
+  url: string;
+  filename: string;
+  zoom: number;
+  position: { x: number; y: number };
+}) {
+  const image = useAttachmentImage(url);
+
+  if (image.failed || (!image.loading && !image.src)) {
+    return (
+      <div className="px-6 text-center text-sm text-ink-muted" role="alert">
+        Could not load this image.
+      </div>
+    );
+  }
+
+  if (!image.src) {
+    return (
+      <div className="text-sm text-ink-muted" role="status">
+        Loading image…
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={image.src}
+      alt={filename}
+      draggable={false}
+      className="max-w-full max-h-full object-contain transition-transform duration-150 ease-out"
+      style={{
+        transform: `translate(${position.x}px, ${position.y}px) scale(${zoom})`,
+        transformOrigin: 'center center',
+      }}
+      onError={image.onError}
+    />
   );
 }
 
@@ -253,16 +298,11 @@ export default function AttachmentViewerModal({
           onDoubleClick={handleDoubleClick}
         >
           <div className="w-full h-full flex items-center justify-center">
-            <img
-              src={url}
-              alt={filename}
-              draggable={false}
-              className="max-w-full max-h-full object-contain transition-transform duration-150 ease-out"
-              style={{
-                transform: `translate(${position.x}px, ${position.y}px) scale(${zoom})`,
-                transformOrigin: 'center center',
-              }}
-              onError={() => {}}
+            <ViewerImage
+              url={url}
+              filename={filename}
+              zoom={zoom}
+              position={position}
             />
           </div>
 

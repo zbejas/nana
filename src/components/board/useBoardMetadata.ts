@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { pb } from '../../lib/pocketbase';
 import { useAuth } from '../../lib/auth';
 import type { BoardLabel } from './board-config';
@@ -46,8 +46,26 @@ function currentUserMember(user: ReturnType<typeof useAuth>['user']): BoardMembe
 export function useBoardMetadata() {
   const { user } = useAuth();
   const self = currentUserMember(user);
-  const [members, setMembers] = useState<BoardMember[]>(self ? [self] : []);
+  const selfId = self?.id;
+  const selfName = self?.name;
+  const selfAvatar = self?.avatar;
+  const [directoryMembers, setDirectoryMembers] = useState<BoardMember[]>([]);
   const [labels, setLabels] = useState<BoardLabel[]>([]);
+
+  const members = useMemo(() => {
+    const next: BoardMember[] = [];
+    if (selfId) {
+      next.push({
+        id: selfId,
+        name: selfName || 'You',
+        ...(selfAvatar ? { avatar: selfAvatar } : {}),
+      });
+    }
+    for (const member of directoryMembers) {
+      if (member && !next.some((entry) => entry.id === member.id)) next.push(member);
+    }
+    return next;
+  }, [selfId, selfName, selfAvatar, directoryMembers]);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,12 +75,11 @@ export function useBoardMetadata() {
       .then((response) => {
         if (cancelled) return;
         const next: BoardMember[] = [];
-        if (self) next.push(self);
         for (const item of response.items ?? []) {
           const member = directoryMember(item);
           if (member && !next.some((entry) => entry.id === member.id)) next.push(member);
         }
-        setMembers(next);
+        setDirectoryMembers(next);
       })
       .catch(() => {
         // A directory read failure must not hide the board. Keep self only.
@@ -90,7 +107,7 @@ export function useBoardMetadata() {
     return () => {
       cancelled = true;
     };
-  }, [self?.id]);
+  }, [selfId]);
 
   const createLabel = useCallback(
     async (name: string): Promise<BoardLabel | null> => {

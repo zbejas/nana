@@ -10,6 +10,7 @@ import {
   type Task,
   type TaskRelation,
 } from '../../lib/tasks';
+import { getUserAvatarUrl } from '../../lib/users';
 import { Avatar, IconButton, Input, cn } from '../ui';
 import { TaskSection } from './TaskSection';
 import {
@@ -192,7 +193,7 @@ export function TaskSubtasks({
 
                 {assignee && (
                   <span title={assignee.name} className="shrink-0">
-                    <Avatar src={assignee.avatar} name={assignee.name} className="h-5 w-5 text-[9px]" />
+                    <Avatar src={getUserAvatarUrl(assignee)} name={assignee.name} className="h-5 w-5 text-[9px]" />
                   </span>
                 )}
 

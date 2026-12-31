@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { RecordModel } from '../../lib/record-model';
 import { Cog6ToothIcon } from '@heroicons/react/24/outline';
-import { pb } from '../../lib/pocketbase';
+import { getUserAvatarUrl } from '../../lib/users';
 import { Avatar, IconButton } from '../ui';
 import { ProfileContextMenu } from './ProfileContextMenu';
 
@@ -15,7 +15,7 @@ export function ProfileBar({ user, onSignOut, onNavigateSettings }: ProfileBarPr
   const [menuOpen, setMenuOpen] = useState(false);
   const profileRef = useRef<HTMLButtonElement>(null);
 
-  const avatarUrl = user.avatar ? pb.files.getURL(user, user.avatar) : null;
+  const avatarUrl = getUserAvatarUrl(user);
   const anchorRect = profileRef.current?.getBoundingClientRect() ?? null;
 
   return (

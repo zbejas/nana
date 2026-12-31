@@ -24,6 +24,7 @@ import {
   type TaskRecurrence,
 } from '../../lib/tasks';
 import { searchShareUsers } from '../../lib/sharing';
+import { getUserAvatarUrl } from '../../lib/users';
 import { Avatar, Button, IconButton, Input, cn } from '../ui';
 import { PRIORITY_CODES, PRIORITY_LABELS } from './board-config';
 import {
@@ -394,7 +395,7 @@ export function AssigneeMenu({
             selected={assignedId === member.id}
             onClick={() => onSelect(member)}
           >
-            <Avatar src={member.avatar} name={member.name} className="h-6 w-6 text-[10px]" />
+            <Avatar src={getUserAvatarUrl(member)} name={member.name} className="h-6 w-6 text-[10px]" />
             <span className="min-w-0 flex-1 truncate">{member.name || 'Unnamed'}</span>
           </ChoiceRow>
         ))}

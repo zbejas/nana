@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { cn } from './cn';
 
 const sizes = {
@@ -23,6 +24,15 @@ function initials(value?: string | null): string {
 }
 
 export function Avatar({ src, name, size = 'md', className, ring }: AvatarProps) {
+  const imageSrc = src ?? '';
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFailedSrc(null);
+  }, [imageSrc]);
+
+  const showImage = Boolean(imageSrc) && failedSrc !== imageSrc;
+
   return (
     <span
       className={cn(
@@ -31,10 +41,15 @@ export function Avatar({ src, name, size = 'md', className, ring }: AvatarProps)
         sizes[size],
         className
       )}
-      aria-hidden={src ? undefined : true}
+      aria-hidden={showImage ? undefined : true}
     >
-      {src ? (
-        <img src={src} alt={name ?? ''} className="h-full w-full object-cover" />
+      {showImage ? (
+        <img
+          src={imageSrc}
+          alt={name ?? ''}
+          className="h-full w-full object-cover"
+          onError={() => setFailedSrc(imageSrc)}
+        />
       ) : (
         initials(name)
       )}

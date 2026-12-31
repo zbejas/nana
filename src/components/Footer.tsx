@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { getDocumentVersion, getDocumentVersions, restoreDocumentVersion, getAttachmentUrls, getAttachmentUrlWithFreshToken, isPdfFile, isTextFile, isViewableFile, type DocumentVersion, type Document } from '../lib/documents';
+import { getDocumentVersion, getDocumentVersions, restoreDocumentVersion, getAttachmentUrls, isPdfFile, isTextFile, isViewableFile, type DocumentVersion, type Document } from '../lib/documents';
+import { AttachmentImage } from './ui';
 import { useToasts } from '../state/hooks';
 import { createLogger } from '../lib/logger';
 
@@ -464,24 +465,15 @@ export function Footer({ sidebarOpen, sidebarWidth = 0, isDesktop = true, docume
                                 isMarkedForRemoval ? 'opacity-50 grayscale' : 'bg-surface-raised'
                               }`}>
                                 {att.filename.match(/\.(jpg|jpeg|png|gif|webp)$/i) ? (
-                                  <img
+                                  <AttachmentImage
                                     src={att.thumbUrl}
                                     alt={att.displayName}
                                     className="w-full h-full object-cover"
-                                    onError={async (event) => {
-                                      const image = event.currentTarget;
-                                      if (image.dataset.tokenRetry === '1') {
-                                        return;
-                                      }
-
-                                      image.dataset.tokenRetry = '1';
-
-                                      try {
-                                        image.src = await getAttachmentUrlWithFreshToken(att.thumbUrl);
-                                      } catch (error) {
-                                        log.error('Failed to refresh attachment thumbnail token', error);
-                                      }
-                                    }}
+                                    fallback={
+                                      <div className="w-full h-full flex items-center justify-center">
+                                        <DocumentIcon className="w-4 h-4 text-ink-secondary" />
+                                      </div>
+                                    }
                                   />
                                 ) : isPdfFile(att.filename) ? (
                                   <div className="w-full h-full flex items-center justify-center">

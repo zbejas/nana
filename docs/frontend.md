@@ -250,6 +250,11 @@ Chat has two entry points that share one store: the full page at `/chat` and `/c
 - A module-level `streamStore` survives navigation so a reply can finish while the page is unmounted; re-entering the conversation rehydrates from it.
 - The empty-response fallback is `CHAT_EMPTY_RESPONSE_FALLBACK` from `src/api/chat/types.ts`.
 
+### Avatars and protected images
+
+- Avatars store PocketBase filenames, not URLs. `getUserAvatarUrl()` in `src/lib/users.ts` builds the `/api/v1/files/users/...` URL with the configured `100x100` thumb for activity, comments, assignees, sharing, presence, settings, and sidebar surfaces. `Avatar` falls back to initials when an image fails to load and resets that state when `src` changes.
+- Protected attachment images resolve a valid file token before rendering, retry once with a fresh token on error, and then degrade to a placeholder or hide. `useAttachmentImage()` and `AttachmentImage` own this for React surfaces (task covers, attachment tiles, the viewer, Markdown preview, and upload previews); the Milkdown image view applies the same behavior to its DOM node. External Markdown image URLs are left unmodified.
+
 ### Editor, sidebar, and settings
 
 - `src/components/DocumentEditor.tsx` is split under `src/components/editor/`: state, loader, autosave, actions, attachments, content, overlays.

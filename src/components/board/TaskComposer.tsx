@@ -10,7 +10,7 @@ import type { BoardColumn } from '../../lib/boards';
 import type { TaskDraft, TaskPriority } from '../../lib/tasks';
 import { toIsoDay } from '../../lib/board-preferences';
 import { filesFromClipboard } from '../../lib/chat/attachments';
-import { Button, Field, Input, Select, Textarea, cn } from '../ui';
+import { AttachmentImage, Button, Field, Input, Select, Textarea, cn } from '../ui';
 import { PRIORITIES } from './board-config';
 
 const ACCEPTED_TYPES = 'image/*,application/pdf,text/plain,text/markdown';
@@ -44,18 +44,17 @@ function ComposerFileChip({
 
   return (
     <span className="inline-flex max-w-full items-center gap-1.5 rounded-control border border-line bg-surface-sunken py-1 pl-1 pr-1.5 text-[11px] text-ink-secondary">
-      {previewUrl ? (
-        <img
-          src={previewUrl}
-          alt=""
-          className="h-7 w-7 shrink-0 rounded-[4px] object-cover"
-          aria-hidden="true"
-        />
-      ) : (
-        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] bg-surface text-ink-muted">
-          <PaperClipIcon className="h-3.5 w-3.5" aria-hidden="true" />
-        </span>
-      )}
+      <AttachmentImage
+        src={previewUrl}
+        alt=""
+        className="h-7 w-7 shrink-0 rounded-[4px] object-cover"
+        aria-hidden="true"
+        fallback={
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] bg-surface text-ink-muted">
+            <PaperClipIcon className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        }
+      />
       <span className="max-w-[10rem] truncate">{file.name || 'Pasted image'}</span>
       <button
         type="button"
