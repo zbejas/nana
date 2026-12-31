@@ -49,6 +49,7 @@ const TASK_EDIT_FIELDS = {
   recurrence: true,
   completed_at: true,
   document: true,
+  attachments: true,
 }
 
 function valueKey(value) {

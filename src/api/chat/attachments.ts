@@ -23,8 +23,10 @@ const FILE_FETCH_TIMEOUT_MS = 8_000;
 
 const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const TEXT_MIME_TYPES = new Set(["text/plain", "text/markdown", "text/x-markdown"]);
+const STRUCTURED_TEXT_MIME_TYPES = new Set(["text/csv", "application/json", "text/json"]);
 const GENERIC_MIME_TYPES = new Set(["", "application/octet-stream", "binary/octet-stream"]);
 const TEXT_EXTENSIONS = new Set([".txt", ".md", ".markdown"]);
+const STRUCTURED_TEXT_EXTENSIONS = new Set([".csv", ".json", ".log"]);
 const SVG_EXTENSIONS = new Set([".svg", ".svgz"]);
 
 /** A sanitized, client-safe attachment failure. Body text is never attached. */
@@ -44,6 +46,11 @@ export interface DetectedAttachment {
     kind: ChatAttachmentKind;
     mimeType: string;
     name: string;
+}
+
+export interface DetectAttachmentOptions {
+    /** Accept UTF-8 CSV, JSON, and log text in addition to plain text and Markdown. */
+    allowStructuredText?: boolean;
 }
 
 export interface AttachmentBudget {
@@ -115,11 +122,13 @@ export function detectAttachment(
     bytes: Uint8Array,
     declaredType: string,
     filename: string,
+    options: DetectAttachmentOptions = {},
 ): DetectedAttachment {
     if (bytes.length === 0) {
         throw new ChatAttachmentError(400, "The file is empty.", "empty_file");
     }
 
+    const allowStructuredText = options.allowStructuredText === true;
     const declared = mimeBase(declaredType);
     const name = sanitizeAttachmentName(filename);
     const extension = extensionOf(name);
@@ -155,19 +164,36 @@ export function detectAttachment(
 
         const textLike = TEXT_MIME_TYPES.has(declared)
             || TEXT_EXTENSIONS.has(extension)
-            || GENERIC_MIME_TYPES.has(declared);
+            || GENERIC_MIME_TYPES.has(declared)
+            || (allowStructuredText && (
+                STRUCTURED_TEXT_MIME_TYPES.has(declared)
+                || STRUCTURED_TEXT_EXTENSIONS.has(extension)
+            ));
         if (textLike) {
             const markdown = declared === "text/markdown"
                 || declared === "text/x-markdown"
                 || extension === ".md"
                 || extension === ".markdown";
-            return { kind: "text", mimeType: markdown ? "text/markdown" : "text/plain", name };
+            const json = allowStructuredText
+                && (declared === "application/json" || declared === "text/json" || extension === ".json");
+            const csv = allowStructuredText
+                && (declared === "text/csv" || extension === ".csv");
+            const mimeType = markdown
+                ? "text/markdown"
+                : json
+                    ? "application/json"
+                    : csv
+                        ? "text/csv"
+                        : "text/plain";
+            return { kind: "text", mimeType, name };
         }
     }
 
     throw new ChatAttachmentError(
         415,
-        "Unsupported attachment type. Use PNG, JPEG, WebP, GIF, PDF, or a text/Markdown file.",
+        allowStructuredText
+            ? "Unsupported attachment type. Use PNG, JPEG, WebP, GIF, PDF, or a UTF-8 text, Markdown, CSV, JSON, or log file."
+            : "Unsupported attachment type. Use PNG, JPEG, WebP, GIF, PDF, or a text/Markdown file.",
         "unsupported_type",
     );
 }

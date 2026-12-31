@@ -7,6 +7,7 @@ import {
 import {
     createBoard,
     createNote,
+    createTask,
     createUser,
     type TestRecord,
     type TestUser,
@@ -50,6 +51,23 @@ function api(path: string): string {
 
 function jsonHeaders(token: string): Record<string, string> {
     return { ...authHeaders(token), "Content-Type": "application/json" };
+}
+
+const PNG_BYTES = Uint8Array.from(
+    atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="),
+    (char) => char.charCodeAt(0),
+);
+
+function attachmentForm(filename = "shared-task.png", bytes = PNG_BYTES): FormData {
+    const form = new FormData();
+    form.append("attachments", new File([bytes], filename, { type: "image/png" }));
+    return form;
+}
+
+function clearAttachmentsForm(): FormData {
+    const form = new FormData();
+    form.append("attachments", "");
+    return form;
 }
 
 async function createSessionKey(token: string): Promise<string> {
@@ -296,5 +314,101 @@ describe("/api/v1/sharing proxy", () => {
         // proxy the sharing payload. The real endpoint is /api/v1/sharing.
         expect(text).not.toContain('"items"');
         expect(direct.headers.get("Content-Type") ?? "").not.toContain("application/json");
+    });
+});
+
+describe("shared board task attachments", () => {
+    let owner: TestUser;
+    let editor: TestUser;
+    let viewer: TestUser;
+    let commenter: TestUser;
+    let board: TestRecord;
+
+    beforeAll(async () => {
+        owner = await createUser("task-attachment-owner");
+        editor = await createUser("task-attachment-editor");
+        viewer = await createUser("task-attachment-viewer");
+        commenter = await createUser("task-attachment-commenter");
+        board = await createBoard(owner, { name: `Shared task attachments ${uniqueSuffix()}` });
+
+        for (const [user, permission] of [
+            [editor, "edit"],
+            [viewer, "view"],
+            [commenter, "comment"],
+        ] as const) {
+            const shared = await bunRequest(api("/sharing/links"), {
+                method: "POST",
+                headers: jsonHeaders(owner.token),
+                body: JSON.stringify({
+                    targetType: "board",
+                    targetId: board.id,
+                    userId: user.id,
+                    permission,
+                }),
+            });
+            await expectStatus(shared, 200, `share board ${permission}`);
+        }
+    });
+
+    test("view and comment grantees cannot change task attachments through the browser facade", async () => {
+        const task = await createTask(owner, board.id, {
+            title: `Protected attachments ${uniqueSuffix()}`,
+        });
+
+        const ownerUpload = await bunRequest(api(`/records/tasks/${task.id}`), {
+            method: "PATCH",
+            headers: authHeaders(owner.token),
+            body: attachmentForm(),
+        });
+        await expectStatus(ownerUpload, 200, "owner task attachment upload");
+        const ownerStored = await readJson<{ attachments: string[] }>(ownerUpload);
+        expect(ownerStored.attachments).toHaveLength(1);
+
+        for (const user of [viewer, commenter]) {
+            const upload = await bunRequest(api(`/records/tasks/${task.id}`), {
+                method: "PATCH",
+                headers: authHeaders(user.token),
+                body: attachmentForm("blocked.png"),
+            });
+            await expectStatus(upload, 403, "view/comment task attachment upload rejected");
+
+            const clear = await bunRequest(api(`/records/tasks/${task.id}`), {
+                method: "PATCH",
+                headers: authHeaders(user.token),
+                body: clearAttachmentsForm(),
+            });
+            await expectStatus(clear, 403, "view/comment task attachment removal rejected");
+        }
+
+        const current = await bunRequest(api(`/records/tasks/${task.id}`), {
+            headers: authHeaders(owner.token),
+        });
+        await expectStatus(current, 200, "read task attachments after rejected edits");
+        const stored = await readJson<{ attachments: string[] }>(current);
+        expect(stored.attachments).toEqual(ownerStored.attachments);
+    });
+
+    test("an edit grantee can upload and remove task attachments through the browser facade", async () => {
+        const task = await createTask(owner, board.id, {
+            title: `Editable attachments ${uniqueSuffix()}`,
+        });
+
+        const upload = await bunRequest(api(`/records/tasks/${task.id}`), {
+            method: "PATCH",
+            headers: authHeaders(editor.token),
+            body: attachmentForm(),
+        });
+        await expectStatus(upload, 200, "edit grantee task attachment upload");
+        const stored = await readJson<{ attachments: string[] }>(upload, "edit grantee upload");
+        expect(stored.attachments).toHaveLength(1);
+        expect(stored.attachments[0]).toContain(".png");
+
+        const clear = await bunRequest(api(`/records/tasks/${task.id}`), {
+            method: "PATCH",
+            headers: authHeaders(editor.token),
+            body: clearAttachmentsForm(),
+        });
+        await expectStatus(clear, 200, "edit grantee task attachment removal");
+        expect((await readJson<{ attachments: string[] }>(clear)).attachments).toEqual([]);
     });
 });

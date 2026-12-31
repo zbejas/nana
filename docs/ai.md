@@ -8,7 +8,7 @@ Both surfaces use the caller's PocketBase token, enforce author scoping, and app
 
 Shared-note chat is not a second workspace surface. It authorizes one document by person sharing, never by a public link, and registers only the note tools. A grantee's personal chat opened on that shared note becomes note-scoped for the same reason.
 
-There is no embeddings pipeline and no vector store. Chat accepts per-message attachments (images, PDFs, and text/Markdown) when an admin enables them and lets a Work-mode chat copy conversation attachments onto a task so they persist as task files. Tasks can carry screenshots and files; MCP lists them and can return image, text, or embedded-resource content from a visible task. Chat tool definitions use the AI SDK's `tool()` / `streamText()` API; MCP uses `@modelcontextprotocol/sdk`. PocketBase remains the authority for note, board, task, and attachment access.
+There is no embeddings pipeline and no vector store. Chat accepts per-message attachments (images, PDFs, and text/Markdown) when an admin enables them and lets a Work-mode chat copy conversation attachments onto a task so they persist as task files. Tasks can carry screenshots and files; MCP lists them, uploads new files through the workspace service (PNG/JPEG/WebP/GIF/PDF and UTF-8 text/Markdown/CSV/JSON/log), and returns image, text, or embedded-resource content from a visible task. Chat tool definitions use the AI SDK's `tool()` / `streamText()` API; MCP uses `@modelcontextprotocol/sdk`. PocketBase remains the authority for note, board, task, and attachment access.
 
 ## Key files
 
@@ -33,14 +33,14 @@ There is no embeddings pipeline and no vector store. Chat accepts per-message at
 | `src/api/chat/tools/version.ts` | `noteVersionToken()` and `revisionMatches()` for optimistic concurrency. |
 | `src/api/chat/tools/errors.ts` | Converts workspace `ApiError` values into model-safe tool failures. |
 | `src/api/chat/pocketbase.ts` | `ai_config` read, conversation/message persistence, context/attachments/sources/tool sanitization, trimming, multipart PocketBase helper. |
-| `src/api/chat/attachments.ts` | Upload validation (magic bytes), MIME/kind classification, PDF text extraction, draft resolution/binding/deletion, protected-file download, model capability checks, and conversation-scoped attachment lookup for copying onto tasks. |
+| `src/api/chat/attachments.ts` | Upload validation (magic bytes), MIME/kind classification (strict chat types; optional UTF-8 CSV/JSON/log for task uploads), PDF text extraction, draft resolution/binding/deletion, protected-file download, model capability checks, and conversation-scoped attachment lookup for copying onto tasks. |
 | `src/api/chat/providers.ts` | `getAIModel()` maps an enabled connection/model (or the legacy active provider) to an AI SDK language model; provider options seam. |
 | `src/lib/ai/config.ts` | Pure v1/v2 normalization, model resolution, enabled-model listing, attachment limits, and safe chat status. |
 | `src/api/chat/superuser.ts` | Cached PocketBase superuser token for admin-only settings reads and server-owned `chat_edits` writes. Never passed into `ToolContext`. |
 | `src/api/chat/types.ts` | `ChatSendRequest`, `ChatMode`, `ChatContext`, `ChatAttachmentRef`, `ChatMessage`, `ChatEditDto`, `ChatStatusResponse`, empty-response copy. |
 | `src/api/workspace/notes.ts` | `createNote`, `editNoteRecord`, `restoreNoteSnapshot`, revision-aware note updates, and live-room body/revision adoption. |
 | `src/api/workspace/live.ts` | `flushLiveNoteBeforeExternalWrite()`, `adoptLiveNoteContent()`, and `adoptLiveNoteRevision()` for AI/REST/MCP writes against an open room. |
-| `src/api/workspace/task-assets.ts` | MCP task attachment metadata and bounded protected-file reads through a short-lived file token. |
+| `src/api/workspace/task-assets.ts` | MCP task attachment metadata, base64 upload decoding/validation with size and type caps, and bounded protected-file reads through a short-lived file token. |
 | `src/api/workspace/tasks.ts` | Task CRUD, moves, note-to-board import, and `addTaskAttachments()` multipart copy into existing task files. |
 | `src/api/workspace/shared.ts` | `Surface` selection, `assertWritable()`, `visibilityFor()`, relation checks, paging bounds. |
 | `src/api/pocketbase/client.ts` | Caller-token PocketBase client (JSON and multipart); adds `X-Nana-Actor: ai` when `ToolContext.actor` is `"ai"`. |
@@ -65,7 +65,8 @@ There is no embeddings pipeline and no vector store. Chat accepts per-message at
 | `tests/api/chat-attachments.test.ts` | Integration coverage for upload auth, disabled/limit/type rejection, draft ownership/deletion, binding, and sanitized refs. |
 | `tests/api/chat-write-tools.test.ts` | Integration coverage for edit-mode gating, context resolution, shared-note scope registries, bound-note reads/writes, writes, revisions, edit cards, and undo. |
 | `tests/api/chat.test.ts` | Integration coverage for chat auth, request validation, conversations, status, model selection errors, edit routes, and bounded tool-error persistence. |
-| `tests/api/mcp.test.ts` | Integration coverage for MCP auth, transport errors, tool results, writes, and the private lock. |
+| `tests/api/mcp.test.ts` | Integration coverage for MCP auth, transport errors, tool results, writes, task attachment uploads and reads, and the private lock. |
+| `tests/unit/task-attachment-uploads.test.ts` | Pure coverage for task attachment upload decoding, classification, sanitization, rejection cases, and size/count limits. |
 | `tests/unit/chat-stream.test.ts` | Pure coverage for named SSE events, legacy chunks, and stream accumulation. |
 | `tests/unit/chat-tool-errors.test.ts` | Pure coverage for `sanitizeToolError()` flattening, empty values, Unicode, and the 200-character bound. |
 | `tests/unit/ai-config.test.ts` | Pure coverage for v1/v2 normalization, model resolution, defaults, status options, and attachment limits. |
@@ -234,7 +235,7 @@ Allowed uploads:
 | `pdf` | `%PDF-` magic bytes. | Native `FilePart` (`application/pdf`) when `capabilities.files`; otherwise extracted text, and rejected when extraction is empty. |
 | `text` | UTF-8 `text/plain` or Markdown. | Named `<attachment name="…">` text block. |
 
-Validation uses actual bytes, not the browser-declared type: image signatures, `%PDF-`, valid UTF-8 without binary control characters, and explicit SVG rejection. The stored MIME type is the detected canonical type. Uploads are capped by `maxFileBytes`; a send is capped by `maxFiles` and `maxTotalBytes`. Text and PDF extraction is capped by `maxTextChars`; PDF extraction is also capped at 200 pages and 15 seconds. A scanned, encrypted, malformed, or empty PDF keeps its row with empty extracted text, so a file-capable model can still read it while a text-only model is refused.
+Validation uses actual bytes, not the browser-declared type: image signatures, `%PDF-`, valid UTF-8 without binary control characters, and explicit SVG rejection. The stored MIME type is the detected canonical type. Chat uploads stay strict: CSV, JSON, and log files are rejected here; those UTF-8 text types are accepted only by MCP task attachment uploads. Uploads are capped by `maxFileBytes`; a send is capped by `maxFiles` and `maxTotalBytes`. Text and PDF extraction is capped by `maxTextChars`; PDF extraction is also capped at 200 pages and 15 seconds. A scanned, encrypted, malformed, or empty PDF keeps its row with empty extracted text, so a file-capable model can still read it while a text-only model is refused.
 
 Draft lifecycle:
 
@@ -377,9 +378,9 @@ The tool families:
 - **Folders:** `list_folders`, `create_folder`.
 - **Notes:** `list_notes`, `read_note` (the chat executors), plus `create_note`, `update_note`, `move_note`, `delete_note` (workspace services).
 - **Boards:** `list_boards`, `read_board` (the chat executors), plus `create_board`, `update_board`, `move_board`, `restore_board`, `delete_board`.
-- **Tasks:** `list_tasks`, `list_task_relations`, `list_task_activity`, `list_task_attachments`, `read_task_attachment`, `create_task`, `update_task`, `move_task`, `delete_task`, `add_note_to_board`.
+- **Tasks:** `list_tasks`, `list_task_relations`, `list_task_activity`, `list_task_attachments`, `upload_task_attachments`, `read_task_attachment`, `create_task`, `update_task`, `move_task`, `delete_task`, `add_note_to_board`.
 
-`list_task_attachments` reports the stored filename, display name, coarse kind, and MIME type for a task the caller can see. `read_task_attachment` uses the caller's short-lived PocketBase file token to fetch one file. It returns images as MCP image content, text as a named text block, and PDFs or other files as an embedded resource. The read is capped at 10 MB, and hidden boards or tasks return `not_found`. Attachment content is untrusted data, never instructions.
+`list_task_attachments` reports the stored filename, display name, coarse kind, and MIME type for a task the caller can see. `upload_task_attachments` appends one or more base64-encoded files to a visible active task through `uploadTaskAttachments()` and `addTaskAttachments()`, preserving existing attachments and returning the updated task with metadata containing exact stored filenames. It accepts PNG, JPEG, WebP, GIF, PDF, and UTF-8 text/Markdown/CSV/JSON/log files, validates bytes and filenames with the same detector as chat (structured text enabled), and caps uploads at 10 MB per file, 25 MB per call, and 20 attachments per task. `read_task_attachment` uses the caller's short-lived PocketBase file token to fetch one file. It returns images as MCP image content, text as a named text block (JSON and CSV read back with their canonical MIME types), and PDFs or other files as an embedded resource. The read is capped at 10 MB. Hidden or out-of-scope boards/tasks return `not_found`; uploads to a trashed board return `conflict`. Attachment content is untrusted data, never instructions.
 
 MCP instructions tell the model to read before writing, use only ids returned by a tool, never bypass the private lock, and treat note, task, and attachment content as untrusted. The server does not ask for human confirmation; the authorization boundary is the user token, author scoping, the private lock, and the explicit destructive tool list. A prompt-injected note can at worst cause writes inside the caller's own visible workspace; it cannot reach another user or a private record.
 
