@@ -4,6 +4,8 @@ import { createDocument, updateDocument } from '../../lib/documents';
 import {
     saveDocumentMetadataWithRetry,
     saveDocumentWithMerge,
+    setRoomContentAuthority,
+    type MergedDocumentSaveInput,
 } from '../../lib/documents/save';
 import { createLogger } from '../../lib/logger';
 
@@ -61,6 +63,56 @@ export function resolveEditorSaveStatus({
     if (autoSaving) return 'saving';
     if (persistence === 'saving' && hasUnsavedChanges) return 'saving';
     return hasUnsavedChanges ? 'unsaved' : 'idle';
+}
+
+export interface LeaveDraftState {
+    urlDocumentId: string | undefined;
+    document: Document | null;
+    title: string;
+    content: string;
+    tags: string[];
+    newAttachments: File[];
+    removedAttachments: string[];
+    isReadOnly: boolean;
+    contentPersistence: ContentPersistenceMode;
+    hasUnsavedChanges: boolean;
+}
+
+/**
+ * The single full-save payload to hand off when the editor leaves a note whose
+ * live room is not connected and does not own content. Returns null when the
+ * connected room path owns the write.
+ */
+export function leaveDraftSaveInput(state: LeaveDraftState): MergedDocumentSaveInput | null {
+    if (state.isReadOnly) return null;
+    if (state.contentPersistence === 'room') return null;
+    const document = state.document;
+    if (!document?.id || state.urlDocumentId === 'new' || document.id !== state.urlDocumentId) {
+        return null;
+    }
+    if (!state.hasUnsavedChanges) return null;
+    return {
+        base: document,
+        title: state.title.trim() || 'Untitled',
+        content: state.content,
+        tags: state.tags,
+        attachments: state.newAttachments,
+        removeAttachments: state.removedAttachments,
+    };
+}
+
+/** Fire-and-forget unmount fallback for drafts whose room never connected. */
+export async function persistLeaveDraft(
+    state: LeaveDraftState,
+    save: (input: MergedDocumentSaveInput) => Promise<unknown> = saveDocumentWithMerge,
+): Promise<boolean> {
+    const input = leaveDraftSaveInput(state);
+    if (!input) return false;
+    // The live room is not authoritative here; force the full merge path even
+    // if a render lag left the authority registry set.
+    setRoomContentAuthority(input.base.id, false);
+    await save(input);
+    return true;
 }
 
 export interface MetadataChangeInput {
@@ -164,6 +216,7 @@ export function useAutoSave({
     const hasUnsavedChangesRef = useRef(hasUnsavedChanges);
     const documentRef = useRef(document);
     const contentPersistenceRef = useRef(contentPersistence);
+    const pendingLeaveDraftRef = useRef<LeaveDraftState | null>(null);
     // Start of the current unsaved burst. Reset when a save starts, finishes,
     // fails, or the editor becomes clean.
     const firstUnsavedEditAtRef = useRef<number | null>(null);
@@ -177,6 +230,31 @@ export function useAutoSave({
     documentRef.current = document;
     contentPersistenceRef.current = contentPersistence;
 
+    // Keep the latest client-owned draft snapshot so a cancel/reset render
+    // that clears local fields before navigation cannot erase the fallback.
+    if (
+        urlDocumentId
+        && urlDocumentId !== 'new'
+        && document?.id === urlDocumentId
+    ) {
+        if (isReadOnly || contentPersistence === 'room' || !hasUnsavedChanges) {
+            pendingLeaveDraftRef.current = null;
+        } else {
+            pendingLeaveDraftRef.current = {
+                urlDocumentId,
+                document,
+                title,
+                content,
+                tags,
+                newAttachments,
+                removedAttachments,
+                isReadOnly,
+                contentPersistence,
+                hasUnsavedChanges,
+            };
+        }
+    }
+
     useEffect(() => {
         creationSessionIdRef.current = creationSessionId;
         onSaveRef.current = onSave;
@@ -189,10 +267,6 @@ export function useAutoSave({
     useEffect(() => {
         return () => {
             isMountedRef.current = false;
-            // Navigation clears timers but keeps the unsaved local draft. The
-            // live room has already received every Yjs update this client
-            // published; explicit version/restore and external writes call the
-            // room flush endpoint themselves.
             if (autoSaveTimerRef.current) {
                 clearTimeout(autoSaveTimerRef.current);
             }
@@ -201,6 +275,22 @@ export function useAutoSave({
             }
             if (savingReleaseTimerRef.current) {
                 clearTimeout(savingReleaseTimerRef.current);
+            }
+            // Navigation clears the debounce timer. A connected live room has
+            // already received every Yjs update and drains its own queue on
+            // teardown; otherwise hand off one bounded full save so a quick
+            // Back while the room is still connecting cannot drop the draft.
+            const draft = pendingLeaveDraftRef.current;
+            const documentId = draft?.document?.id;
+            if (draft) {
+                void persistLeaveDraft(draft).then((saved) => {
+                    if (saved) logger.debug('Saved pending draft on leave', { id: documentId });
+                }).catch((error) => {
+                    logger.warn('Pending draft save on leave failed', {
+                        id: documentId,
+                        error: error instanceof Error ? error.message : String(error),
+                    });
+                });
             }
         };
     }, []);

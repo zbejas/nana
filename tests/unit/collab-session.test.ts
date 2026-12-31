@@ -493,6 +493,280 @@ describe('presence ordering', () => {
     });
 });
 
+describe('teardown and explicit local flush', () => {
+    test('destroy drains queued and in-flight updates before aborting the stream', async () => {
+        const originalFetch = globalThis.fetch;
+        const updates: Array<{ clientId: string; update: string }> = [];
+        let releaseFirst: (() => void) | null = null;
+        let firstStarted = false;
+        globalThis.fetch = (async (
+            input: string | URL | Request,
+            init?: RequestInit,
+        ) => {
+            if (String(input).includes('/update')) {
+                updates.push(JSON.parse(String(init?.body ?? '{}')) as {
+                    clientId: string;
+                    update: string;
+                });
+                if (!firstStarted) {
+                    firstStarted = true;
+                    return new Promise<Response>((resolve) => {
+                        releaseFirst = () => resolve(
+                            new Response(JSON.stringify({ ok: true, seq: 1 }), { status: 200 }),
+                        );
+                    });
+                }
+                return new Response(JSON.stringify({ ok: true, seq: 2 }), { status: 200 });
+            }
+            return new Response('{}', { status: 200 });
+        }) as typeof fetch;
+
+        const session = new CollabSession({
+            documentId: 'doc',
+            initialContent: '',
+            getToken: () => 'token',
+            onRemoteText: () => {},
+            onPresence: () => {},
+            onStatus: () => {},
+            onPermission: () => {},
+        });
+
+        try {
+            const internals = session as unknown as {
+                clientId: string;
+                status: string;
+                synced: boolean;
+                canEdit: boolean;
+                abortController: AbortController | null;
+                queuedUpdates: Uint8Array[];
+                inflightUpdates: number;
+                updateTimer: ReturnType<typeof setTimeout> | null;
+                flushUpdates: () => Promise<boolean>;
+            };
+            let aborted = false;
+            internals.clientId = 'client';
+            internals.status = 'connected';
+            internals.synced = true;
+            internals.canEdit = true;
+            internals.abortController = {
+                abort: () => {
+                    aborted = true;
+                },
+            } as unknown as AbortController;
+
+            session.applyLocalMarkdown('abcd');
+            const first = internals.flushUpdates();
+            session.applyLocalMarkdown('abcde');
+            expect(internals.queuedUpdates).toHaveLength(1);
+
+            const destroying = session.destroy();
+            expect(aborted).toBe(false);
+            expect(updates).toHaveLength(2);
+            expect(session.markdown).toBe('abcde');
+            session.applyLocalMarkdown('ignored');
+
+            releaseFirst!();
+            await Promise.all([first, destroying]);
+
+            expect(aborted).toBe(true);
+            expect(updates.every((entry) => entry.clientId === 'client')).toBe(true);
+            expect(updates.every((entry) => entry.update.length > 0)).toBe(true);
+            expect(internals.queuedUpdates).toEqual([]);
+            expect(internals.inflightUpdates).toBe(0);
+            expect(internals.updateTimer).toBeNull();
+        } finally {
+            await session.destroy();
+            globalThis.fetch = originalFetch;
+        }
+    });
+
+    test('explicit flush waits for queued and already in-flight updates', async () => {
+        const originalFetch = globalThis.fetch;
+        const bodies: Array<{ clientId: string; update: string }> = [];
+        const releases: Array<() => void> = [];
+        globalThis.fetch = (async (
+            input: string | URL | Request,
+            init?: RequestInit,
+        ) => {
+            if (String(input).includes('/update')) {
+                bodies.push(JSON.parse(String(init?.body ?? '{}')) as {
+                    clientId: string;
+                    update: string;
+                });
+                const seq = bodies.length;
+                return new Promise<Response>((resolve) => {
+                    releases.push(() => resolve(
+                        new Response(JSON.stringify({ ok: true, seq }), { status: 200 }),
+                    ));
+                });
+            }
+            return new Response('{}', { status: 200 });
+        }) as typeof fetch;
+
+        const session = new CollabSession({
+            documentId: 'doc',
+            initialContent: '',
+            getToken: () => 'token',
+            onRemoteText: () => {},
+            onPresence: () => {},
+            onStatus: () => {},
+            onPermission: () => {},
+        });
+
+        try {
+            const internals = session as unknown as {
+                clientId: string;
+                status: string;
+                synced: boolean;
+                canEdit: boolean;
+                queuedUpdates: Uint8Array[];
+                inflightUpdates: number;
+                updateTimer: ReturnType<typeof setTimeout> | null;
+                lastLocalSeq: number;
+                flushUpdates: () => Promise<boolean>;
+            };
+            internals.clientId = 'client';
+            internals.status = 'connected';
+            internals.synced = true;
+            internals.canEdit = true;
+
+            session.applyLocalMarkdown('abc');
+            const first = internals.flushUpdates();
+            session.applyLocalMarkdown('abcd');
+            expect(bodies).toHaveLength(1);
+
+            let resolved = false;
+            const flushing = session.flushLocalUpdates().then(() => {
+                resolved = true;
+            });
+            expect(bodies).toHaveLength(2);
+            expect(internals.updateTimer).toBeNull();
+            await Promise.resolve();
+            expect(resolved).toBe(false);
+
+            releases[0]!();
+            releases[1]!();
+            await Promise.all([first, flushing]);
+
+            expect(resolved).toBe(true);
+            expect(bodies).toHaveLength(2);
+            expect(internals.queuedUpdates).toEqual([]);
+            expect(internals.inflightUpdates).toBe(0);
+            expect(internals.updateTimer).toBeNull();
+            expect(internals.lastLocalSeq).toBe(2);
+        } finally {
+            await session.destroy();
+            globalThis.fetch = originalFetch;
+        }
+    });
+
+    test('explicit flush fails clearly while offline and keeps queued work', async () => {
+        const originalFetch = globalThis.fetch;
+        let calls = 0;
+        globalThis.fetch = (async () => {
+            calls += 1;
+            return new Response('{}', { status: 200 });
+        }) as typeof fetch;
+
+        const session = new CollabSession({
+            documentId: 'doc',
+            initialContent: '',
+            getToken: () => 'token',
+            onRemoteText: () => {},
+            onPresence: () => {},
+            onStatus: () => {},
+            onPermission: () => {},
+        });
+
+        try {
+            const internals = session as unknown as {
+                clientId: string;
+                status: string;
+                canEdit: boolean;
+                queuedUpdates: Uint8Array[];
+            };
+            internals.clientId = '';
+            internals.status = 'offline';
+            internals.canEdit = true;
+            internals.queuedUpdates = [Y.encodeStateAsUpdate(new Y.Doc())];
+
+            let failure: unknown = null;
+            try {
+                await session.flushLocalUpdates();
+            } catch (error) {
+                failure = error;
+            }
+            expect(failure instanceof Error).toBe(true);
+            expect((failure as Error).message).toContain('Reconnect to the live session');
+            expect(calls).toBe(0);
+            expect(internals.queuedUpdates).toHaveLength(1);
+        } finally {
+            await session.destroy();
+            globalThis.fetch = originalFetch;
+        }
+    });
+});
+
+describe('keepalive body limit', () => {
+    test('uses keepalive only when requested and encoded JSON body fits under 60 KiB', async () => {
+        const originalFetch = globalThis.fetch;
+        const keepalives: Array<boolean | undefined> = [];
+        const encodedSizes: number[] = [];
+        globalThis.fetch = (async (
+            _input: string | URL | Request,
+            init?: RequestInit,
+        ) => {
+            keepalives.push(init?.keepalive);
+            encodedSizes.push(new TextEncoder().encode(String(init?.body ?? '')).byteLength);
+            return new Response('{}', { status: 200 });
+        }) as typeof fetch;
+
+        const session = new CollabSession({
+            documentId: 'doc',
+            initialContent: '',
+            getToken: () => '',
+            onRemoteText: () => {},
+            onPresence: () => {},
+            onStatus: () => {},
+            onPermission: () => {},
+        });
+
+        try {
+            const internals = session as unknown as {
+                clientId: string;
+                status: string;
+                canEdit: boolean;
+                queuedUpdates: Uint8Array[];
+                flushUpdates: (
+                    options?: { closing?: boolean; keepalive?: boolean },
+                ) => Promise<boolean>;
+            };
+            internals.clientId = 'client';
+            internals.status = 'connected';
+            internals.canEdit = true;
+
+            internals.queuedUpdates = [new Uint8Array([1])];
+            await internals.flushUpdates();
+
+            // 46053 raw bytes -> 61404 base64 chars + 33 JSON framing bytes = 61437.
+            internals.queuedUpdates = [new Uint8Array(46053)];
+            await internals.flushUpdates({ keepalive: true });
+
+            // 46054 raw bytes -> 61408 base64 chars + 33 JSON framing bytes = 61441.
+            internals.queuedUpdates = [new Uint8Array(46054)];
+            await internals.flushUpdates({ keepalive: true });
+
+            expect(keepalives).toEqual([false, true, false]);
+            expect(encodedSizes).toEqual([37, 61437, 61441]);
+            expect(encodedSizes[1]).toBeLessThanOrEqual(60 * 1024);
+            expect(encodedSizes[2]).toBeGreaterThan(60 * 1024);
+        } finally {
+            session.destroy();
+            globalThis.fetch = originalFetch;
+        }
+    });
+});
+
 describe('presence relative-position association', () => {
     test('a left-associated line-end caret stays before a peer newline run', () => {
         const local = new Y.Doc();
