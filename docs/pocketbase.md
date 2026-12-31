@@ -314,7 +314,7 @@ The Bun workspace service and the browser facade check the same ownership before
 | `board` | Relation → `boards` | Required, `cascadeDelete: true`. |
 | `document` | Relation → `documents` | Optional, `cascadeDelete: false`. |
 
-Tasks have no `author` field. Ownership is `board.author`; the board is required and cascades, so a task cannot outlive its board. A task's `attachments` use the task collection's view rule, so a board owner or grantee who can read the task can read its protected files through a short-lived file token; public board links expose task metadata only, not task files.
+Tasks have no `author` field. Ownership is `board.author`; the board is required and cascades, so a task cannot outlive its board. A task's `attachments` use the task collection's view rule, so a board owner or grantee who can read the task can read its protected files through a short-lived file token; public board links expose task metadata only, not task files. The board owner and `edit` grantees can upload or remove task files through the browser facade, and the MCP workspace service can append files with the caller's token; the browser UI preserves existing filenames on write, and PocketBase still enforces the 20-file and 50 MB field limits. `view` and `comment` grantees cannot change the attachments field.
 
 Indexes:
 
@@ -458,7 +458,7 @@ Rules are `@request.auth.id != '' && author = @request.auth.id` for list, view, 
 - A record is readable by its author or a non-private record with a matching `access_grants` row.
 - Direct shares are copied into grants; a private record, a private folder, and every descendant are not shareable with people.
 - Update rules require an `edit` grant; task create/update require edit and an active board; task delete allows the owner or an active-board editor.
-- `sharing/permission_guards.js` enforces owner-only fields: `author`, `folder`/`parent`, privacy/public-share fields, board trash state, and board columns/labels.
+- `sharing/permission_guards.js` enforces owner-only fields: `author`, `folder`/`parent`, privacy/public-share fields, board trash state, and board columns/labels. Edit grantees may change task fields, including `attachments`; `task_number` and `board` stay locked.
 - `access_hooks.js` rebuilds grants on create/move/privacy/trash changes. A failed rebuild rolls the record write back; `sharing_repairs` and a cron retry queued repairs.
 - `/api/v1/sharing/*` is a session-only proxy. API keys and MCP remain author-scoped and do not see shared records.
 - Comments are stored in `comments` and served by custom routes; the collection has no public rules.

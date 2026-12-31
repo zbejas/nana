@@ -4,7 +4,6 @@ import {
     expectJsonError,
     expectStatus,
     pbGetRecord,
-    pbRequest,
     pbRecordExists,
     readJson,
 } from "../helpers/client";
@@ -12,6 +11,7 @@ import {
     createBoard,
     createFolder,
     createNote,
+    createTask,
     createUser,
     type TestRecord,
     type TestUser,
@@ -28,10 +28,11 @@ import { authHeaders, uniqueSuffix } from "../helpers/setup";
 
 const MCP_PATH = "/mcp";
 const ACCEPT = "application/json, text/event-stream";
-const PNG_BYTES = Uint8Array.from(
-    atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="),
-    (char) => char.charCodeAt(0),
-);
+const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+function base64Text(text: string): string {
+    return Buffer.from(text, "utf8").toString("base64");
+}
 
 interface McpToolContent {
     type: string;
@@ -118,6 +119,8 @@ let privateChildNote: TestRecord;
 let privateNote: TestRecord;
 let privateBoard: TestRecord;
 let privateFolderBoard: TestRecord;
+let privateBoardTask: TestRecord;
+let privateFolderBoardTask: TestRecord;
 let visibleNote: TestRecord;
 let visibleBoard: TestRecord;
 
@@ -235,6 +238,12 @@ beforeAll(async () => {
         name: `MCP Private Folder Board ${suffix}`,
         folder: privateFolder.id,
     });
+    privateBoardTask = await createTask(owner, privateBoard.id, {
+        title: `MCP Private Board Task ${suffix}`,
+    });
+    privateFolderBoardTask = await createTask(owner, privateFolderBoard.id, {
+        title: `MCP Private Folder Board Task ${suffix}`,
+    });
 
     visibleFolder = await createFolder(owner, { name: `MCP Visible Folder ${suffix}` });
     visibleNote = await createNote(owner, {
@@ -308,6 +317,7 @@ describe("MCP transport", () => {
                 "delete_task",
                 "add_note_to_board",
                 "list_task_attachments",
+                "upload_task_attachments",
                 "read_task_attachment",
             ]),
         );
@@ -478,27 +488,77 @@ describe("board and task tools", () => {
         const activity = activityCall.payload as unknown as Array<{ type: string }>;
         expect(activity.map((entry) => entry.type)).toContain("created");
 
-        const attachmentForm = new FormData();
-        attachmentForm.append(
-            "attachments",
-            new File([PNG_BYTES], "screenshot.png", { type: "image/png" }),
-        );
-        const attachRes = await pbRequest(`/collections/tasks/records/${task.id}`, {
-            method: "PATCH",
-            headers: { Authorization: owner.token },
-            body: attachmentForm,
+        const reportMarkdown = "# Report\n\nTask findings.\n";
+        const reportJson = '{"status":"ok","items":[1,2]}\n';
+        const uploadCall = await mcpCall(owner.token, "upload_task_attachments", {
+            taskId: task.id,
+            files: [
+                { name: "screenshot.png", mimeType: "image/png", dataBase64: PNG_BASE64 },
+                {
+                    name: "report.md",
+                    mimeType: "text/markdown",
+                    dataBase64: base64Text(reportMarkdown),
+                },
+                {
+                    name: "report.json",
+                    mimeType: "application/json",
+                    dataBase64: base64Text(reportJson),
+                },
+            ],
         });
-        await expectStatus(attachRes, 200, "attach task screenshot");
-        const attached = await readJson<{ attachments: string[] }>(attachRes, "task attachment");
-        expect(attached.attachments).toHaveLength(1);
+        expect(uploadCall.isError).toBe(false);
+        const uploadedTask = uploadCall.payload as unknown as TaskDto;
+        const uploadedAttachments = uploadedTask.attachments as Array<{
+            filename: string;
+            name: string;
+            kind: string;
+            mimeType: string;
+        }>;
+        expect(uploadedAttachments).toHaveLength(3);
+        expect(uploadedAttachments).toMatchObject([
+            { name: "screenshot.png", kind: "image", mimeType: "image/png" },
+            { name: "report.md", kind: "text", mimeType: "text/markdown" },
+            { name: "report.json", kind: "text", mimeType: "application/json" },
+        ]);
+        expect(uploadedAttachments[0]?.filename).toMatch(/^screenshot_[A-Za-z0-9]+\.png$/);
+        expect(uploadedAttachments[1]?.filename).toMatch(/^report_[A-Za-z0-9]+\.md$/);
+        expect(uploadedAttachments[2]?.filename).toMatch(/^report_[A-Za-z0-9]+\.json$/);
+        const screenshotAttachment = uploadedAttachments[0]!;
+        const reportAttachment = uploadedAttachments[1]!;
+        const jsonAttachment = uploadedAttachments[2]!;
+
+        const secondUploadCall = await mcpCall(owner.token, "upload_task_attachments", {
+            taskId: task.id,
+            files: [
+                {
+                    name: "metrics.csv",
+                    mimeType: "text/csv",
+                    dataBase64: base64Text("name,value\nA,1\n"),
+                },
+            ],
+        });
+        expect(secondUploadCall.isError).toBe(false);
+        const secondTask = secondUploadCall.payload as unknown as TaskDto;
+        const secondAttachments = secondTask.attachments as typeof uploadedAttachments;
+        expect(secondAttachments).toHaveLength(4);
+        expect(secondAttachments.slice(0, 3).map((item) => item.filename)).toEqual([
+            screenshotAttachment.filename,
+            reportAttachment.filename,
+            jsonAttachment.filename,
+        ]);
+        expect(secondAttachments[3]).toMatchObject({
+            name: "metrics.csv",
+            kind: "text",
+            mimeType: "text/csv",
+        });
+        expect(secondAttachments[3]?.filename).toMatch(/^metrics_[A-Za-z0-9]+\.csv$/);
+        const csvAttachment = secondAttachments[3]!;
 
         const tasksCall = await mcpCall(owner.token, "list_tasks", { boardId: board.id });
         const tasks = tasksCall.payload as unknown as { items: TaskDto[] };
         const listedTask = tasks.items.find((item) => item.id === task.id);
         expect(listedTask).toBeDefined();
-        expect(listedTask?.attachments).toMatchObject([
-            { filename: attached.attachments[0], name: "screenshot.png", kind: "image", mimeType: "image/png" },
-        ]);
+        expect(listedTask?.attachments).toEqual(secondAttachments);
 
         const attachmentListCall = await mcpCall(owner.token, "list_task_attachments", {
             taskId: task.id,
@@ -507,20 +567,73 @@ describe("board and task tools", () => {
         expect(attachmentListCall.payload).toMatchObject({
             taskId: task.id,
             attachments: [
-                { filename: attached.attachments[0], name: "screenshot.png", kind: "image" },
+                {
+                    filename: screenshotAttachment.filename,
+                    name: "screenshot.png",
+                    kind: "image",
+                    mimeType: "image/png",
+                },
+                {
+                    filename: reportAttachment.filename,
+                    name: "report.md",
+                    kind: "text",
+                    mimeType: "text/markdown",
+                },
+                {
+                    filename: jsonAttachment.filename,
+                    name: "report.json",
+                    kind: "text",
+                    mimeType: "application/json",
+                },
+                {
+                    filename: csvAttachment.filename,
+                    name: "metrics.csv",
+                    kind: "text",
+                    mimeType: "text/csv",
+                },
             ],
         });
 
         const attachmentReadCall = await mcpCall(owner.token, "read_task_attachment", {
             taskId: task.id,
-            filename: attached.attachments[0],
+            filename: screenshotAttachment.filename,
         });
         expect(attachmentReadCall.isError).toBe(false);
         const attachmentContent = attachmentReadCall.response.result?.content ?? [];
         expect(attachmentContent[0]?.type).toBe("text");
+        expect(JSON.parse(attachmentContent[0]?.text ?? "{}")).toMatchObject({
+            taskId: task.id,
+            attachment: {
+                filename: screenshotAttachment.filename,
+                name: "screenshot.png",
+                kind: "image",
+                mimeType: "image/png",
+            },
+            returnedAs: "image",
+        });
         expect(attachmentContent[1]).toMatchObject({ type: "image", mimeType: "image/png" });
-        expect(typeof attachmentContent[1]?.data).toBe("string");
-        expect((attachmentContent[1]?.data ?? "").length).toBeGreaterThan(0);
+        expect(attachmentContent[1]?.data).toBe(PNG_BASE64);
+
+        const jsonReadCall = await mcpCall(owner.token, "read_task_attachment", {
+            taskId: task.id,
+            filename: jsonAttachment.filename,
+        });
+        expect(jsonReadCall.isError).toBe(false);
+        const jsonContent = jsonReadCall.response.result?.content ?? [];
+        expect(jsonContent[0]?.type).toBe("text");
+        expect(JSON.parse(jsonContent[0]?.text ?? "{}")).toMatchObject({
+            taskId: task.id,
+            attachment: {
+                filename: jsonAttachment.filename,
+                name: "report.json",
+                kind: "text",
+                mimeType: "application/json",
+            },
+            returnedAs: "text",
+            truncated: false,
+        });
+        expect(jsonContent[1]?.type).toBe("text");
+        expect(jsonContent[1]?.text).toContain(reportJson.trim());
 
         const updatedTitle = `MCP Task Updated ${suffix}`;
         const updateCall = await mcpCall(owner.token, "update_task", {
@@ -550,6 +663,19 @@ describe("board and task tools", () => {
         const deleteBoardCall = await mcpCall(owner.token, "delete_board", { boardId: board.id });
         expect(deleteBoardCall.isError).toBe(false);
         expect(deleteBoardCall.payload).toEqual({ trashed: true, boardId: board.id });
+
+        const trashedUploadCall = await mcpCall(owner.token, "upload_task_attachments", {
+            taskId: task.id,
+            files: [
+                {
+                    name: "late.txt",
+                    mimeType: "text/plain",
+                    dataBase64: base64Text("too late"),
+                },
+            ],
+        });
+        expect(trashedUploadCall.isError).toBe(true);
+        expect(trashedUploadCall.payload.error).toMatchObject({ code: "conflict" });
 
         const activeBoardsCall = await mcpCall(owner.token, "list_boards");
         const activeBoards = activeBoardsCall.payload as unknown as {
@@ -611,6 +737,55 @@ describe("board and task tools", () => {
         expect(restoreAgainCall.isError).toBe(false);
         expect(restoreAgainCall.payload.archived).toBe(false);
     });
+
+    test("rejects malformed, SVG, and mismatched task attachment uploads", async () => {
+        const boardCall = await mcpCall(owner.token, "create_board", {
+            name: `MCP Upload Errors ${suffix}`,
+        });
+        expect(boardCall.isError).toBe(false);
+        const board = boardCall.payload as unknown as BoardDto;
+
+        const taskCall = await mcpCall(owner.token, "create_task", {
+            boardId: board.id,
+            title: `MCP Upload Error Task ${suffix}`,
+        });
+        expect(taskCall.isError).toBe(false);
+        const task = taskCall.payload as unknown as TaskDto;
+
+        const cases = [
+            {
+                label: "malformed base64",
+                files: [{ name: "note.txt", mimeType: "text/plain", dataBase64: "not base64!" }],
+            },
+            {
+                label: "SVG",
+                files: [
+                    {
+                        name: "icon.svg",
+                        mimeType: "image/svg+xml",
+                        dataBase64: base64Text("<svg></svg>"),
+                    },
+                ],
+            },
+            {
+                label: "MIME mismatch",
+                files: [{ name: "fake.pdf", mimeType: "application/pdf", dataBase64: PNG_BASE64 }],
+            },
+        ];
+
+        for (const testCase of cases) {
+            const call = await mcpCall(owner.token, "upload_task_attachments", {
+                taskId: task.id,
+                files: testCase.files,
+            });
+            expect(call.isError).toBe(true);
+            expect(call.payload.error).toMatchObject({ code: "invalid_input" });
+        }
+
+        const listCall = await mcpCall(owner.token, "list_task_attachments", { taskId: task.id });
+        expect(listCall.isError).toBe(false);
+        expect(listCall.payload).toMatchObject({ taskId: task.id, attachments: [] });
+    });
 });
 
 describe("private lock", () => {
@@ -648,6 +823,33 @@ describe("private lock", () => {
         for (const board of [privateBoard, privateFolderBoard]) {
             const call = await mcpCall(owner.token, "read_board", { boardId: board.id });
             expectNotFound(call);
+        }
+    });
+
+    test("makes hidden task attachments unavailable for upload and reads", async () => {
+        for (const taskRecord of [privateBoardTask, privateFolderBoardTask]) {
+            const uploadCall = await mcpCall(owner.token, "upload_task_attachments", {
+                taskId: taskRecord.id,
+                files: [
+                    {
+                        name: "note.txt",
+                        mimeType: "text/plain",
+                        dataBase64: base64Text("hidden"),
+                    },
+                ],
+            });
+            expectNotFound(uploadCall);
+
+            const listCall = await mcpCall(owner.token, "list_task_attachments", {
+                taskId: taskRecord.id,
+            });
+            expectNotFound(listCall);
+
+            const readCall = await mcpCall(owner.token, "read_task_attachment", {
+                taskId: taskRecord.id,
+                filename: "note.txt",
+            });
+            expectNotFound(readCall);
         }
     });
 

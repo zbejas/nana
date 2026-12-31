@@ -99,7 +99,7 @@ Production compose exposes only `:3000`. PocketBase binds to `127.0.0.1:8090`, a
 | Chat tools | The caller's raw `Authorization` header and user id; edit-mode writes add `actor: "ai"` but keep the same token. |
 | Shared-note chat | `verifyAuth` session only. Status and every group send re-resolve effective person access for the bound note; the note owner is the conversation author. Public links never grant access. |
 | Chat attachments | `verifyAuth` session only; owner-scoped `chat_attachments` rows; protected files fetched with a short-lived PocketBase file token. API keys and MCP are rejected for the chat upload routes. |
-| Task attachments | MCP reads require a visible task through the workspace service, then fetch the protected file with the caller's short-lived PocketBase file token. Responses are capped at 10 MB; public board links never expose task files. |
+| Task attachments | The browser facade lets a board owner or shared-board `edit` grantee upload or remove task files with the caller's token while `view`/`comment` grantees are rejected. MCP reads and uploads require a visible task through the workspace service with the caller's token. MCP uploads validate bytes and filenames, accept PNG/JPEG/WebP/GIF/PDF and UTF-8 text/Markdown/CSV/JSON/log up to 10 MB/file, 25 MB/call, and 20/task, and preserve existing files; reads fetch the protected file with the caller's short-lived PocketBase file token and are capped at 10 MB. Hidden/out-of-scope tasks return `not_found` and trashed boards return `conflict`; public board links never expose task files. |
 | REST/MCP workspace services | The caller's refreshed token, user id, and a `Surface` (`user` or `ai`). |
 | Public docs | `/docs`, `/docs/json`, `/docs/scalar.js`, and the `/docs/geist*.woff2` fonts require no token. |
 
@@ -184,7 +184,7 @@ MCP is the separate external write surface. Its safety does not rely on the chat
 | Private lock | Every tool passes `surface: "ai"` to the workspace services. Lists filter hidden records; reads and writes to hidden records return `not_found`. A key scope never overrides the private lock. |
 | Stateless | No session id, no server-side session store, no cross-request context. A fresh `McpServer` and transport handle one request. |
 | No CORS | The endpoint is same-origin only, like the rest of the app. |
-| Bounded input | Zod schemas cap ids, names, tags, pages, and per-page sizes; the workspace services re-check enums and bounds. |
+| Bounded input | Zod schemas cap ids, names, tags, pages, per-page sizes, and base64 upload sizes; the workspace services re-check enums, bounds, and bytes. |
 | Tool failures | Workspace failures become MCP `isError` text results. They do not become HTTP errors disclosing internals. |
 | Destructive actions | `delete_note` and `delete_board` move the record to trash; `delete_task` is permanent. These tools are explicit in the tool list. |
 | No confirmation | The server does not prompt a human before an MCP write. The client is responsible for presenting tool calls to its user. |
@@ -215,7 +215,7 @@ The superuser token appears in this flow only to read the hashed key record and 
 
 ### Chat attachments
 
-Attachments are a session-only chat feature. `POST /api/chat/attachments` and `DELETE /api/chat/attachments/:id` call `verifyAuth`; API keys and MCP have no chat upload route, and the collection is absent from the generic browser-facade allowlist. Task files are separate: the owner surface uploads them through the browser facade, and MCP exposes bounded read-only asset tools for a visible task.
+Attachments are a session-only chat feature. `POST /api/chat/attachments` and `DELETE /api/chat/attachments/:id` call `verifyAuth`; API keys and MCP have no chat upload route, and the collection is absent from the generic browser-facade allowlist. Task files are separate: a board owner or shared-board `edit` grantee can upload and remove them through the browser facade (view/comment grantees are rejected), and MCP can list, upload, and read them through the workspace service with the caller's token, AI private lock and API-key scope, byte validation, and size caps. Public board links never expose task files, and chat remains separate and strict (images, PDFs, and text/Markdown only).
 
 - **Byte validation.** MIME and kind come from magic bytes plus UTF-8 validation, not the browser type. PNG/JPEG/WebP/GIF, PDF, and text/Markdown are accepted; SVG and binary/unknown content are `415`. File size, per-send count, and total bytes are checked before a conversation exists.
 - **Ownership and drafts.** Every row carries the caller's `author`; rules require `author = @request.auth.id`. Send resolution rejects foreign/missing ids as `404`, already-bound rows as `400`, and binds only after the user message exists. Draft-only DELETE returns `409` once bound.

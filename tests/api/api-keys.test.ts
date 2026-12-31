@@ -491,6 +491,17 @@ describe("folder-scoped keys", () => {
             })).isError,
         ).toBe(false);
 
+        expectNotFound(await mcpCall(created.token, "upload_task_attachments", {
+            taskId: betaTask.id,
+            files: [
+                {
+                    name: "outside.txt",
+                    mimeType: "text/plain",
+                    dataBase64: Buffer.from("outside scope", "utf8").toString("base64"),
+                },
+            ],
+        }));
+
         await apiDelete(`/api-keys/${created.apiKey.id}`, owner.token);
     });
 });
@@ -631,6 +642,7 @@ describe("read-only keys", () => {
             "move_task",
             "delete_task",
             "add_note_to_board",
+            "upload_task_attachments",
         ]) {
             expect(names).not.toContain(writeTool);
         }

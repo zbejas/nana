@@ -128,7 +128,7 @@ export interface TaskAttachmentFile {
     data: Uint8Array;
 }
 
-const MAX_TASK_ATTACHMENTS = 20;
+export const MAX_TASK_ATTACHMENTS = 20;
 
 const ATTACHMENT_EXTENSIONS_BY_MIME: Record<string, string> = {
     "image/png": "png",

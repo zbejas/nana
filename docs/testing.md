@@ -15,7 +15,7 @@ The Docker suite runs both layers in an isolated container with a disposable dat
 | `tests/pocketbase/guards/` | Collection rules and request guards: users, trash views, tasks, boards, relation integrity. |
 | `tests/pocketbase/hooks/` | Document hooks: stats, cascades. |
 | `tests/pocketbase/routes/` | Custom PocketBase routes: trash, admin, public shares, check-users, folder board rehoming. |
-| `tests/api/` | Bun routes plus chat read/write/group tools, Elysia `/api/v1`, MCP, and version history: app version, versions, export, chat, security, static, rest, mcp, browser attachment uploads, and MCP task-asset reads. |
+| `tests/api/` | Bun routes plus chat read/write/group tools, Elysia `/api/v1`, MCP, and version history: app version, versions, export, chat, security, static, rest, mcp, browser attachment uploads, and MCP task-asset uploads and reads. |
 | `tests/helpers/setup.ts` | URLs, credentials, auth, signup, unique names. |
 | `tests/helpers/client.ts` | HTTP and PocketBase collection helpers with status assertions. |
 | `tests/helpers/factories.ts` | Isolated users and records for integration files. |
@@ -65,6 +65,7 @@ tests/
     public-board.test.ts
     sanitize.test.ts
     swipe-to-close.test.ts
+    task-attachment-uploads.test.ts
     tasks-text.test.ts
     timeline-items.test.ts
     versioning-store.test.ts
@@ -278,7 +279,8 @@ Rules:
 | Browser auth, records, files, realtime, trash, admin, public shares | `tests/api/browser-api.test.ts` |
 | `/pb` removal, security headers, public surface | `tests/api/security.test.ts` |
 | MCP transport, auth, JSON-RPC errors | `tests/api/mcp.test.ts` |
-| MCP tool behavior, writes, destructive rules | `tests/api/mcp.test.ts` |
+| MCP tool behavior, writes, destructive rules, task attachment upload success/validation/private-lock/trashed-board checks | `tests/api/mcp.test.ts` |
+| Task attachment upload decoding, classification, sanitization, and file/size limits | `tests/unit/task-attachment-uploads.test.ts` |
 | API key create/revoke, hashed storage, session-only management | `tests/api/api-keys.test.ts` |
 | API key access/scope on REST and MCP, read-only tool filtering | `tests/api/api-keys.test.ts` + `tests/unit/api-key-scope.test.ts` |
 | Chat route, mode/context validation, provider validation, conversation persistence, status | `tests/api/chat.test.ts` |
@@ -316,6 +318,7 @@ Rules:
 | Public sharing, expiry, attachment exposure, trash disables links | `tests/pocketbase/routes/06-public-shares.test.ts` |
 | Public board payload, trash/privacy guards, task ordering | `tests/pocketbase/routes/06-public-shares.test.ts` + `tests/unit/public-board.test.ts` |
 | Task rules, board moves, ordering | `tests/pocketbase/guards/03-task-rules.test.ts` |
+| Shared-board task attachment upload/remove permissions | `tests/api/sharing.test.ts` |
 | Board trash flag/permanent delete/cascade | `tests/pocketbase/guards/04-board-rules.test.ts` |
 | Auth/bootstrap/signup lockdown | `tests/pocketbase/bootstrap.test.ts` + `guards/00-user-guards.test.ts` |
 | Migration or schema change | Assert the collection/field exists and behaves correctly in the owning integration file |
@@ -393,7 +396,8 @@ Shared-note chat has a dedicated integration file, `tests/api/chat-group.test.ts
 | Discovery | The expected tool list is registered. |
 | Reads | `list_notes`, `read_note`, `list_boards`, `read_board`, `list_folders`, `list_tasks` return visible records; note lists omit content; board lists include task counts; task lists include the board's tasks. |
 | Writes | Note/board/task create, update, move; note/board delete moves to trash; task delete is permanent; trash/restore board; trash/restore document; export board Markdown. |
-| Private lock | Private notes, boards, folders, and private-folder subtrees are omitted from lists and return `not_found` for reads and writes. |
+| Task attachments | `upload_task_attachments` appends PNG/Markdown/JSON/CSV files, preserves existing attachments on later uploads, returns exact stored filenames, reads images as image content and JSON as text with `application/json`; malformed base64, SVG, and MIME mismatches return `invalid_input`, hidden tasks return `not_found`, and trashed boards return `conflict`. |
+| Private lock | Private notes, boards, folders, and private-folder subtrees are omitted from lists and return `not_found` for reads and writes, including hidden task attachments. |
 | Failures | Tool failures are `isError` text results, not HTTP failures. |
 
 `tests/api/api-keys.test.ts` exercises long-lived credentials:
@@ -401,8 +405,8 @@ Shared-note chat has a dedicated integration file, `tests/api/chat-group.test.ts
 | Area | Assertions |
 | --- | --- |
 | Creation | Plaintext is returned once; only the prefix is listed; the typed API accepts raw and Bearer keys; a key cannot manage keys. |
-| Scope | Folder keys list only their subtree (re-rooted in MCP), cannot read/write the root or siblings, and cannot create root folders; root keys see only root records and no folders; workspace keys see everything but MCP still hides private records. |
-| Access | Read-only keys read through REST and MCP, return `403` on REST writes, and have no write tools in `tools/list`. |
+| Scope | Folder keys list only their subtree (re-rooted in MCP), cannot read/write the root or siblings, cannot upload task attachments to out-of-scope tasks, and cannot create root folders; root keys see only root records and no folders; workspace keys see everything but MCP still hides private records. |
+| Access | Read-only keys read through REST and MCP, return `403` on REST writes, and have no write tools in `tools/list`, including no task attachment upload. |
 | Validation | Empty folder scope and foreign folders return `400`; an invalid scope returns `422`. |
 | Revocation | Cross-account revoke returns `404`; owner revoke returns `204` and the next request returns `401`. |
 | Surface boundary | Invalid keys return `401`; the browser facade and `/me` reject API keys. |
